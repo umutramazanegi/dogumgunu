@@ -1,0 +1,14 @@
+version: '3.8'
+
+services:
+  birthday-notifier:
+    build: .
+    container_name: birthday-notifier
+    restart: always
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN}
+      - TELEGRAM_DEFAULT_CHAT_ID=${TELEGRAM_DEFAULT_CHAT_ID}
+      - PORT=3000
