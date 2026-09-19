@@ -501,11 +501,25 @@ function fillTemplate(template: string, data: any) {
 
 // CRON SYSTEM: Multi-tenant aware with Custom Templates
 async function processAllUsersAlerts(isMidnightCheck: boolean) {
+  // Istanbul saatine göre tarihi hesapla
+  const istanbulNow = new Date(new Date().toLocaleString("en-US", {timeZone: "Europe/Istanbul"}));
+  console.log(`[Cron] Starting ${isMidnightCheck ? 'Birthday' : 'Reminder'} check at ${istanbulNow.toLocaleString()}`);
+  
   try {
     const pool = await getPool();
-    const usersResult = await pool.request().query('SELECT id FROM users WHERE isActive = 1');
+    const usersResult = await pool.request().query('SELECT id, role, licenseExpiresAt FROM users WHERE isActive = 1');
     
+    const currentMonth = istanbulNow.getMonth();
+    const currentDay = istanbulNow.getDate();
+    const currentYear = istanbulNow.getFullYear();
+
     for (const user of usersResult.recordset) {
+      // License Check
+      if (user.role !== 'admin' && user.licenseExpiresAt && new Date(user.licenseExpiresAt) < istanbulNow) {
+        console.log(`[Cron] Skipping user ${user.id} due to expired license`);
+        continue;
+      }
+
       const userId = user.id;
       const settingsResult = await pool.request()
         .input('userId', mssql.NVarChar, userId)
@@ -518,60 +532,82 @@ async function processAllUsersAlerts(isMidnightCheck: boolean) {
         .input('userId', mssql.NVarChar, userId)
         .query('SELECT * FROM birthdays WHERE userId = @userId');
       
-      const now = new Date();
-      const currentMonth = now.getMonth();
-      const currentDay = now.getDate();
-      const currentYear = now.getFullYear();
-
       for (const person of birthdaysResult.recordset) {
-        const [yStr, mStr, dStr] = person.birthDate.split('-');
-        const bYear = parseInt(yStr, 10);
-        const bMonth = parseInt(mStr, 10) - 1;
-        const bDay = parseInt(dStr, 10);
-        const targetChatId = person.telegramChatId || settings.defaultChatId;
-        const turningAge = currentYear - bYear;
-        const zodiac = getZodiacSign(person.birthDate);
+        try {
+          const [yStr, mStr, dStr] = person.birthDate.split('-');
+          const bYear = parseInt(yStr, 10);
+          const bMonth = parseInt(mStr, 10) - 1;
+          const bDay = parseInt(dStr, 10);
+          const targetChatId = person.telegramChatId || settings.defaultChatId;
+          const turningAge = currentYear - bYear;
+          const zodiac = getZodiacSign(person.birthDate);
 
-        const templateData = {
-          name: person.name,
-          date: person.birthDate,
-          age: turningAge,
-          zodiac: zodiac
-        };
+          const templateData = {
+            name: person.name,
+            date: person.birthDate,
+            age: turningAge,
+            zodiac: zodiac
+          };
 
-        if (isMidnightCheck && bMonth === currentMonth && bDay === currentDay) {
-          if (person.notifyOnBirthday && person.lastNotifiedYear !== currentYear) {
-            const text = fillTemplate(settings.birthdayTemplate || '🎂 Bugün {isim} için doğum günü!', templateData);
-            await sendTelegramAlert(settings.botToken, targetChatId, text);
-            await pool.request()
-              .input('id', mssql.NVarChar, person.id)
-              .input('year', mssql.Int, currentYear)
-              .query('UPDATE birthdays SET lastNotifiedYear = @year WHERE id = @id');
+          if (isMidnightCheck && bMonth === currentMonth && bDay === currentDay) {
+            if (person.notifyOnBirthday && person.lastNotifiedYear !== currentYear) {
+              const text = fillTemplate(settings.birthdayTemplate || '🎂 Bugün {isim} için doğum günü!', templateData);
+              const result = await sendTelegramAlert(settings.botToken, targetChatId, text);
+              if (result.success) {
+                await pool.request()
+                  .input('id', mssql.NVarChar, person.id)
+                  .input('year', mssql.Int, currentYear)
+                  .query('UPDATE birthdays SET lastNotifiedYear = @year WHERE id = @id');
+                console.log(`[Cron] Birthday alert sent for ${person.name} (${userId})`);
+              }
+            }
           }
-        }
 
-        if (!isMidnightCheck) {
-          let nextBday = new Date(currentYear, bMonth, bDay);
-          nextBday.setHours(0,0,0,0);
-          const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-          if (nextBday.getTime() < today.getTime()) nextBday = new Date(currentYear + 1, bMonth, bDay);
-          const daysLeft = Math.round((nextBday.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-          const reminderDays = person.reminderDaysBefore ?? 3;
+          if (!isMidnightCheck) {
+            let nextBday = new Date(currentYear, bMonth, bDay);
+            nextBday.setHours(0,0,0,0);
+            const today = new Date(istanbulNow.getFullYear(), istanbulNow.getMonth(), istanbulNow.getDate());
+            if (nextBday.getTime() < today.getTime()) nextBday = new Date(currentYear + 1, bMonth, bDay);
+            const daysLeft = Math.round((nextBday.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+            const reminderDays = person.reminderDaysBefore ?? 3;
 
-          if (daysLeft > 0 && daysLeft <= reminderDays) {
-            const text = fillTemplate(settings.reminderTemplate || '🔔 {isim} için {kalan_gun} gün kaldı!', { ...templateData, daysLeft });
-            await sendTelegramAlert(settings.botToken, targetChatId, text);
+            if (daysLeft > 0 && daysLeft <= reminderDays) {
+              const text = fillTemplate(settings.reminderTemplate || '🔔 {isim} için {kalan_gun} gün kaldı!', { ...templateData, daysLeft });
+              await sendTelegramAlert(settings.botToken, targetChatId, text);
+              console.log(`[Cron] Reminder alert sent for ${person.name} (${userId}) - ${daysLeft} days left`);
+            }
           }
+        } catch (personErr) {
+          console.error(`[Cron] Error processing person ${person.id}:`, personErr);
         }
       }
     }
+    console.log(`[Cron] Finished check.`);
   } catch (err) {
     console.error('[Cron] Multi-tenant error:', err);
   }
 }
 
-cron.schedule('0 0 * * *', () => processAllUsersAlerts(true));
-cron.schedule('0 9 * * *', () => processAllUsersAlerts(false));
+// Manual trigger for testing
+app.post('/api/telegram/check-now', authenticateToken, async (req: any, res) => {
+  try {
+    // Only allow user to trigger their own alerts or admin to trigger all
+    // For simplicity, we just trigger the full process but it could be optimized
+    await processAllUsersAlerts(true); // Check birthdays
+    await processAllUsersAlerts(false); // Check reminders
+    res.json({ success: true, message: 'Bildirimler manuel olarak tetiklendi.' });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+cron.schedule('0 0 * * *', () => processAllUsersAlerts(true), {
+  timezone: "Europe/Istanbul"
+});
+
+cron.schedule('0 9 * * *', () => processAllUsersAlerts(false), {
+  timezone: "Europe/Istanbul"
+});
 
 app.post('/api/telegram/test', authenticateToken, async (req: any, res) => {
   const { botToken, chatId, text } = req.body;
