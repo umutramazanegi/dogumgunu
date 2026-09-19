@@ -243,9 +243,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess }) => {
                    <span className="text-sm font-medium">Yüksek Güvenlikli MSSQL Altyapısı</span>
                  </div>
                </div>
-               <button className="w-full py-4 bg-white text-slate-900 font-bold rounded-2xl hover:bg-slate-100 transition-all flex items-center justify-center gap-2">
+               <a 
+                 href="https://t.me/umutramazanegi" 
+                 target="_blank" 
+                 rel="noreferrer"
+                 className="w-full py-4 bg-white text-slate-900 font-bold rounded-2xl hover:bg-slate-100 transition-all flex items-center justify-center gap-2"
+               >
                  Satış Ekibiyle Görüş <MessageSquare className="w-4 h-4" />
-               </button>
+               </a>
             </div>
           </div>
         </section>

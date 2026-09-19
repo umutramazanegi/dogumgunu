@@ -84,15 +84,6 @@ async function initDb() {
         .query("UPDATE users SET role = 'admin', isActive = 1, licenseExpiresAt = @expiresAt, password = @password WHERE username = @username");
     }
 
-    // Ensure all users have settings record
-    await pool.request().query(`
-      INSERT INTO settings (userId, botToken, defaultChatId, birthdayTemplate, reminderTemplate, autoNotifyEnabled)
-      SELECT u.id, '', '', '🎂 *Bugün {name} için Doğum Günü!* 🎉', '🔔 *Hatırlatma: {name} için {days} gün kaldı!*', 1
-      FROM users u
-      LEFT JOIN settings s ON u.id = s.userId
-      WHERE s.userId IS NULL
-    `);
-
     // 2. Create Birthdays Table (Updated with userId)
     await pool.request().query(`
       IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='birthdays' AND xtype='U')
@@ -137,14 +128,30 @@ async function initDb() {
     const sCols = settingsCols.recordset.map(c => c.COLUMN_NAME);
     
     if (!sCols.includes('userId')) {
-      // If table exists but no userId, it probably has 'id' as PK. 
-      // This is a more complex migration. Let's try to just add the column and fix PK if needed.
       try {
+        // If 'id' exists and is PK, we need to drop it and make userId PK
+        if (sCols.includes('id')) {
+          const pkResult = await pool.request().query(`
+            SELECT name FROM sys.key_constraints 
+            WHERE type = 'PK' AND parent_object_id = OBJECT_ID('settings')
+          `);
+          if (pkResult.recordset.length > 0) {
+            const pkName = pkResult.recordset[0].name;
+            await pool.request().query(`ALTER TABLE settings DROP CONSTRAINT ${pkName}`);
+          }
+        }
+        
         await pool.request().query("ALTER TABLE settings ADD userId NVARCHAR(50)");
         await pool.request().query("UPDATE settings SET userId = 'admin-main' WHERE userId IS NULL");
-        console.log('[MSSQL] Added userId to settings table');
+        await pool.request().query("ALTER TABLE settings ALTER COLUMN userId NVARCHAR(50) NOT NULL");
+        await pool.request().query("ALTER TABLE settings ADD CONSTRAINT PK_settings_userId PRIMARY KEY (userId)");
+        
+        if (sCols.includes('id')) {
+          await pool.request().query("ALTER TABLE settings DROP COLUMN id");
+        }
+        console.log('[MSSQL] Migrated settings table to use userId as PK');
       } catch (e) {
-        console.error('[MSSQL] Settings userId migration failed');
+        console.error('[MSSQL] Settings userId migration failed:', e);
       }
     }
 
@@ -152,6 +159,15 @@ async function initDb() {
       await pool.request().query("ALTER TABLE settings ADD updatedAt DATETIME DEFAULT GETDATE()");
       console.log('[MSSQL] Added updatedAt to settings table');
     }
+
+    // Ensure all users have settings record (MOVED HERE)
+    await pool.request().query(`
+      INSERT INTO settings (userId, botToken, defaultChatId, birthdayTemplate, reminderTemplate, autoNotifyEnabled)
+      SELECT u.id, '', '', '🎂 *Bugün {name} için Doğum Günü!* 🎉', '🔔 *Hatırlatma: {name} için {days} gün kaldı!*', 1
+      FROM users u
+      LEFT JOIN settings s ON u.id = s.userId
+      WHERE s.userId IS NULL
+    `);
 
     console.log('[MSSQL] Database initialized with Multi-tenancy.');
   } catch (err) {
