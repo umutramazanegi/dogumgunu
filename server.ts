@@ -13,7 +13,7 @@ const PORT = 3000;
 
 app.use(express.json());
 
-const JWT_SECRET = process.env.JWT_SECRET || 'dogum-gunu-gizli-anahtar-2024';
+const JWT_SECRET = process.env.JWT_SECRET || 'dogum-gunu-gizli-anahtar-2026';
 
 // MSSQL Configuration
 const dbConfig: mssql.config = {
@@ -331,6 +331,25 @@ app.delete('/api/admin/users/:id', authenticateAdmin, async (req, res) => {
     await pool.request().input('uid', mssql.NVarChar, userIdToDelete).query('DELETE FROM settings WHERE userId = @uid');
     await pool.request().input('uid', mssql.NVarChar, userIdToDelete).query('DELETE FROM users WHERE id = @uid');
     
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.put('/api/admin/users/:id/password', authenticateAdmin, async (req, res) => {
+  try {
+    const { password } = req.body;
+    const userId = req.params.id;
+    if (!password || password.length < 4) {
+      return res.status(400).json({ error: 'Şifre en az 4 karakter olmalıdır.' });
+    }
+    const hashedPassword = await bcrypt.hash(password, 10);
+    const pool = await getPool();
+    await pool.request()
+      .input('uid', mssql.NVarChar, userId)
+      .input('pw', mssql.NVarChar, hashedPassword)
+      .query('UPDATE users SET password = @pw WHERE id = @uid');
     res.json({ success: true });
   } catch (err: any) {
     res.status(500).json({ error: err.message });

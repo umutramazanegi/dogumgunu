@@ -178,3 +178,12 @@ export const adminDeleteUser = async (userId: string): Promise<void> => {
   });
   if (!response.ok) throw new Error('Kullanıcı silinemedi.');
 };
+
+export const adminUpdateUserPassword = async (userId: string, password: string): Promise<void> => {
+  const response = await fetch(`${API_BASE}/admin/users/${userId}/password`, {
+    method: 'PUT',
+    headers: getAuthHeaders(),
+    body: JSON.stringify({ password }),
+  });
+  if (!response.ok) throw new Error('Şifre güncellenemedi.');
+};

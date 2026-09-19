@@ -20,6 +20,7 @@ export const AdminPanel: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [editingPasswordId, setEditingPasswordId] = useState<string | null>(null);
 
   const fetchUsers = async () => {
     setLoading(true);
@@ -57,12 +58,32 @@ export const AdminPanel: React.FC = () => {
   };
 
   const handleDelete = async (userId: string) => {
-    if (!window.confirm('Bu kullanıcıyı ve tüm verilerini silmek istediğinize emin misiniz?')) return;
+    if (!window.confirm('Bu kullanıcıyı ve tüm verilerini (doğum günleri, ayarlar vb.) silmek istediğinize emin misiniz? Bu işlem geri alınamaz.')) return;
     try {
       await adminDeleteUser(userId);
       await fetchUsers();
     } catch (err) {
       alert('Silme hatası!');
+    }
+  };
+
+  const handleUpdatePassword = async (userId: string) => {
+    const newPassword = window.prompt('Yeni şifreyi giriniz (En az 4 karakter):');
+    if (!newPassword) return;
+    if (newPassword.length < 4) {
+      alert('Şifre çok kısa!');
+      return;
+    }
+
+    setUpdatingId(userId);
+    try {
+      const { adminUpdateUserPassword } = await import('../firebase');
+      await adminUpdateUserPassword(userId, newPassword);
+      alert('Şifre başarıyla güncellendi.');
+    } catch (err: any) {
+      alert('Şifre güncelleme hatası: ' + err.message);
+    } finally {
+      setUpdatingId(null);
     }
   };
 
@@ -144,9 +165,12 @@ export const AdminPanel: React.FC = () => {
                       <span className={`px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase ${
                         user.licenseType === 'yearly' ? 'bg-indigo-50 text-indigo-700' :
                         user.licenseType === 'monthly' ? 'bg-blue-50 text-blue-700' :
+                        user.licenseType === 'demo' ? 'bg-emerald-50 text-emerald-700' :
                         'bg-slate-100 text-slate-600'
                       }`}>
-                        {user.licenseType}
+                        {user.licenseType === 'demo' ? 'DEMO (7 GÜN)' : 
+                         user.licenseType === 'monthly' ? 'AYLIK' : 
+                         user.licenseType === 'yearly' ? 'YILLIK' : user.licenseType}
                       </span>
                     </td>
                     <td className="px-6 py-4">
@@ -169,6 +193,13 @@ export const AdminPanel: React.FC = () => {
                     </td>
                     <td className="px-6 py-4">
                       <div className="flex items-center gap-2">
+                        <button
+                          onClick={() => handleUpdateLicense(user.id, 'demo', 7, true)}
+                          disabled={updatingId === user.id}
+                          className="px-2 py-1 bg-white border border-slate-200 hover:border-emerald-300 hover:bg-emerald-50 text-[10px] font-bold rounded-lg transition-all"
+                        >
+                          7 Gün (Demo)
+                        </button>
                         <button
                           onClick={() => handleUpdateLicense(user.id, 'monthly', 30, true)}
                           disabled={updatingId === user.id}
@@ -195,12 +226,24 @@ export const AdminPanel: React.FC = () => {
                       </div>
                     </td>
                     <td className="px-6 py-4 text-right">
-                      <button
-                        onClick={() => handleDelete(user.id)}
-                        className="p-2 text-slate-300 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-all"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          onClick={() => handleUpdatePassword(user.id)}
+                          title="Şifreyi Değiştir"
+                          disabled={updatingId === user.id}
+                          className="p-2 text-slate-300 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-all"
+                        >
+                          <RefreshCcw className={`w-4 h-4 ${updatingId === user.id ? 'animate-spin' : ''}`} />
+                        </button>
+                        <button
+                          onClick={() => handleDelete(user.id)}
+                          title="Kullanıcıyı Sil"
+                          disabled={updatingId === user.id}
+                          className="p-2 text-slate-300 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-all"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 );

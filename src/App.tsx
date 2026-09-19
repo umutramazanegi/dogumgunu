@@ -4,7 +4,6 @@ import {
   List,
   Plus,
   Bot,
-  Server,
   Bell,
   Cake,
   CheckCircle2,
@@ -34,7 +33,6 @@ import { UpcomingListView } from './components/UpcomingListView';
 import { AddPersonModal } from './components/AddPersonModal';
 import { TelegramSettingsModal } from './components/TelegramSettingsModal';
 import { PersonDetailModal } from './components/PersonDetailModal';
-import { DokployGuideModal } from './components/DokployGuideModal';
 import { AuthModal } from './components/AuthModal';
 import { AdminPanel } from './components/AdminPanel';
 import {
@@ -66,7 +64,6 @@ export default function App() {
   const [editingPerson, setEditingPerson] = useState<BirthdayPerson | null>(null);
 
   const [isTelegramModalOpen, setIsTelegramModalOpen] = useState(false);
-  const [isDokployModalOpen, setIsDokployModalOpen] = useState(false);
   const [selectedPerson, setSelectedPerson] = useState<BirthdayPerson | null>(null);
 
   // Status message / toast
@@ -232,12 +229,12 @@ export default function App() {
               <Cake className="w-5 h-5" />
             </div>
             <div>
-              <h1 className="text-base sm:text-lg font-bold text-slate-900 leading-none">
+              <h1 className="text-base sm:text-lg font-bold text-blue-600 leading-none">
                 Doğum Günü Takipçisi
               </h1>
               <p className="text-[11px] text-slate-500 mt-1 flex items-center gap-1.5">
                 <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                Otomatik Telegram Bildirim Sistemi
+                Telegram Bildirim Sistemi
               </p>
             </div>
           </div>
@@ -305,16 +302,6 @@ export default function App() {
               <span className="hidden md:inline">
                 {settings.botToken ? 'Telegram Ayarları' : 'Telegram Bağla'}
               </span>
-            </button>
-
-            {/* Dokploy Guide */}
-            <button
-              onClick={() => setIsDokployModalOpen(true)}
-              title="Dokploy Sunucu Kurulum Rehberi"
-              className="p-2 sm:px-3 sm:py-2 text-xs font-semibold bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl transition-colors flex items-center gap-1.5"
-            >
-              <Server className="w-4 h-4 text-indigo-600 shrink-0" />
-              <span className="hidden md:inline">Dokploy Deploy</span>
             </button>
 
             {/* Add Person Button */}
@@ -548,11 +535,6 @@ export default function App() {
         onClose={() => setIsTelegramModalOpen(false)}
         settings={settings}
         onSave={handleSaveSettings}
-      />
-
-      <DokployGuideModal
-        isOpen={isDokployModalOpen}
-        onClose={() => setIsDokployModalOpen(false)}
       />
 
       <PersonDetailModal

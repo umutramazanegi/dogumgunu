@@ -62,7 +62,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess }) => {
             <div className="w-10 h-10 bg-blue-600 rounded-xl flex items-center justify-center text-white shadow-lg shadow-blue-200">
               <Cake className="w-5 h-5" />
             </div>
-            <span className="font-bold text-xl tracking-tight">B-Day Tracker <span className="text-blue-600">Pro</span></span>
+            <span className="font-bold text-xl tracking-tight text-blue-600">Doğum Günü Takipçisi</span>
           </div>
           <button 
             onClick={() => { setIsLogin(true); setShowAuth(true); }}
@@ -162,7 +162,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess }) => {
         {/* Benefits Section */}
         <section className="bg-slate-50 py-24">
           <div className="max-w-7xl mx-auto px-6 text-center mb-16 space-y-4">
-            <h2 className="text-3xl font-extrabold text-slate-900">Neden B-Day Tracker Pro?</h2>
+            <h2 className="text-3xl font-extrabold text-slate-900">Doğum Günü Takipçisi</h2>
             <p className="text-slate-500 max-w-2xl mx-auto">Sıradan bir takvimden çok daha fazlası. Tamamen otomatik, güvenli ve size özel.</p>
           </div>
           <div className="max-w-7xl mx-auto px-6 grid md:grid-cols-3 gap-8">
@@ -257,7 +257,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess }) => {
 
         {/* Footer */}
         <footer className="border-t border-slate-100 py-12 text-center text-sm text-slate-500">
-           © 2024 B-Day Tracker Pro. Tüm Hakları Saklıdır.
+           © 2026 Doğum Günü Takipçisi. Tüm Hakları Saklıdır.
         </footer>
       </div>
     );
