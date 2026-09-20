@@ -16,6 +16,8 @@ export interface TelegramSettings {
   birthdayTemplate: string;
   reminderTemplate: string;
   autoNotifyEnabled: boolean;
+  birthdayNotifyTime?: string; // HH:mm
+  reminderNotifyTime?: string; // HH:mm
 }
 
 export interface ZodiacSign {

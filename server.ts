@@ -25,16 +25,51 @@ const dbConfig: mssql.config = {
   options: {
     encrypt: false,
     trustServerCertificate: true,
+    connectTimeout: 60000,
+    requestTimeout: 60000,
   },
+  pool: {
+    max: 10,
+    min: 1, // Keep at least one connection alive
+    idleTimeoutMillis: 300000 // 5 minutes
+  }
 };
 
-const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
-const TELEGRAM_DEFAULT_CHAT_ID = process.env.TELEGRAM_DEFAULT_CHAT_ID || '';
+let globalPool: mssql.ConnectionPool | null = null;
+
+async function getPool() {
+  try {
+    if (globalPool) {
+      if (globalPool.connected) {
+        return globalPool;
+      }
+      // If it's not connected, try to close it before recreating
+      await globalPool.close().catch(() => {});
+    }
+    
+    globalPool = new mssql.ConnectionPool(dbConfig);
+    await globalPool.connect();
+    
+    globalPool.on('error', (err) => {
+      console.error('[MSSQL Pool Error]', err);
+      // On fatal error, set globalPool to null so it can be recreated on next getPool()
+      if (err.code === 'ECONNRESET' || err.code === 'ESOCKET' || err.message.includes('socket hang up')) {
+        globalPool = null;
+      }
+    });
+
+    return globalPool;
+  } catch (err) {
+    console.error('[MSSQL Connection Error]', err);
+    globalPool = null;
+    throw err;
+  }
+}
 
 // Initialize Database Table
 async function initDb() {
   try {
-    let pool = await mssql.connect(dbConfig);
+    let pool = await getPool();
     
     // 1. Create Users Table (Updated with license fields)
     await pool.request().query(`
@@ -119,6 +154,8 @@ async function initDb() {
         birthdayTemplate NVARCHAR(MAX),
         reminderTemplate NVARCHAR(MAX),
         autoNotifyEnabled BIT DEFAULT 1,
+        birthdayNotifyTime NVARCHAR(5) DEFAULT '00:00',
+        reminderNotifyTime NVARCHAR(5) DEFAULT '09:00',
         updatedAt DATETIME DEFAULT GETDATE()
       )
     `);
@@ -127,6 +164,9 @@ async function initDb() {
     const settingsCols = await pool.request().query("SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'settings'");
     const sCols = settingsCols.recordset.map(c => c.COLUMN_NAME);
     
+    if (!sCols.includes('birthdayNotifyTime')) await pool.request().query("ALTER TABLE settings ADD birthdayNotifyTime NVARCHAR(5) DEFAULT '00:00'");
+    if (!sCols.includes('reminderNotifyTime')) await pool.request().query("ALTER TABLE settings ADD reminderNotifyTime NVARCHAR(5) DEFAULT '09:00'");
+
     if (!sCols.includes('userId')) {
       try {
         // If 'id' exists and is PK, we need to drop it and make userId PK
@@ -176,10 +216,6 @@ async function initDb() {
 }
 
 initDb();
-
-async function getPool() {
-  return await mssql.connect(dbConfig);
-}
 
 // Authentication Middleware
 const authenticateToken = (req: any, res: any, next: any) => {
@@ -462,6 +498,8 @@ app.post('/api/settings', authenticateToken, async (req: any, res) => {
       .input('birthdayTemplate', mssql.NVarChar(mssql.MAX), s.birthdayTemplate || '')
       .input('reminderTemplate', mssql.NVarChar(mssql.MAX), s.reminderTemplate || '')
       .input('autoNotifyEnabled', mssql.Bit, s.autoNotifyEnabled ? 1 : 0)
+      .input('birthdayNotifyTime', mssql.NVarChar, s.birthdayNotifyTime || '00:00')
+      .input('reminderNotifyTime', mssql.NVarChar, s.reminderNotifyTime || '09:00')
       .query(`
         IF EXISTS (SELECT 1 FROM settings WHERE userId = @userId)
         BEGIN
@@ -471,13 +509,15 @@ app.post('/api/settings', authenticateToken, async (req: any, res) => {
             birthdayTemplate = @birthdayTemplate, 
             reminderTemplate = @reminderTemplate, 
             autoNotifyEnabled = @autoNotifyEnabled, 
+            birthdayNotifyTime = @birthdayNotifyTime,
+            reminderNotifyTime = @reminderNotifyTime,
             updatedAt = GETDATE()
           WHERE userId = @userId
         END
         ELSE
         BEGIN
-          INSERT INTO settings (userId, botToken, defaultChatId, birthdayTemplate, reminderTemplate, autoNotifyEnabled, updatedAt)
-          VALUES (@userId, @botToken, @defaultChatId, @birthdayTemplate, @reminderTemplate, @autoNotifyEnabled, GETDATE())
+          INSERT INTO settings (userId, botToken, defaultChatId, birthdayTemplate, reminderTemplate, autoNotifyEnabled, birthdayNotifyTime, reminderNotifyTime, updatedAt)
+          VALUES (@userId, @botToken, @defaultChatId, @birthdayTemplate, @reminderTemplate, @autoNotifyEnabled, @birthdayNotifyTime, @reminderNotifyTime, GETDATE())
         END
       `);
     res.json({ success: true });
@@ -531,11 +571,13 @@ function fillTemplate(template: string, data: any) {
     .replace(/{burc}/g, data.zodiac || '');
 }
 
-// CRON SYSTEM: Multi-tenant aware with Custom Templates
-async function processAllUsersAlerts(isMidnightCheck: boolean) {
+// CRON SYSTEM: Multi-tenant aware with Custom Templates and Times
+async function processAllUsersAlerts() {
   // Istanbul saatine göre tarihi hesapla
   const istanbulNow = new Date(new Date().toLocaleString("en-US", {timeZone: "Europe/Istanbul"}));
-  console.log(`[Cron] Starting ${isMidnightCheck ? 'Birthday' : 'Reminder'} check at ${istanbulNow.toLocaleString()}`);
+  const currentTimeStr = istanbulNow.getHours().toString().padStart(2, '0') + ':' + istanbulNow.getMinutes().toString().padStart(2, '0');
+  
+  console.log(`[Cron] Heartbeat at ${istanbulNow.toLocaleString()} (${currentTimeStr})`);
   
   try {
     const pool = await getPool();
@@ -546,75 +588,87 @@ async function processAllUsersAlerts(isMidnightCheck: boolean) {
     const currentYear = istanbulNow.getFullYear();
 
     for (const user of usersResult.recordset) {
-      // License Check
-      if (user.role !== 'admin' && user.licenseExpiresAt && new Date(user.licenseExpiresAt) < istanbulNow) {
-        console.log(`[Cron] Skipping user ${user.id} due to expired license`);
-        continue;
-      }
+      try {
+        // License Check
+        if (user.role !== 'admin' && user.licenseExpiresAt && new Date(user.licenseExpiresAt) < istanbulNow) {
+          continue;
+        }
 
-      const userId = user.id;
-      const settingsResult = await pool.request()
-        .input('userId', mssql.NVarChar, userId)
-        .query('SELECT * FROM settings WHERE userId = @userId');
-      
-      const settings = settingsResult.recordset[0];
-      if (!settings || !settings.autoNotifyEnabled || !settings.botToken) continue;
+        const userId = user.id;
+        const settingsResult = await pool.request()
+          .input('userId', mssql.NVarChar, userId)
+          .query('SELECT * FROM settings WHERE userId = @userId');
+        
+        const settings = settingsResult.recordset[0];
+        if (!settings || !settings.autoNotifyEnabled || !settings.botToken) continue;
 
-      const birthdaysResult = await pool.request()
-        .input('userId', mssql.NVarChar, userId)
-        .query('SELECT * FROM birthdays WHERE userId = @userId');
-      
-      for (const person of birthdaysResult.recordset) {
-        try {
-          const [yStr, mStr, dStr] = person.birthDate.split('-');
-          const bYear = parseInt(yStr, 10);
-          const bMonth = parseInt(mStr, 10) - 1;
-          const bDay = parseInt(dStr, 10);
-          const targetChatId = person.telegramChatId || settings.defaultChatId;
-          const turningAge = currentYear - bYear;
-          const zodiac = getZodiacSign(person.birthDate);
+        const birthdayTime = settings.birthdayNotifyTime || '00:00';
+        const reminderTime = settings.reminderNotifyTime || '09:00';
 
-          const templateData = {
-            name: person.name,
-            date: person.birthDate,
-            age: turningAge,
-            zodiac: zodiac
-          };
+        const isBirthdayMinute = currentTimeStr === birthdayTime;
+        const isReminderMinute = currentTimeStr === reminderTime;
 
-          if (isMidnightCheck && bMonth === currentMonth && bDay === currentDay) {
-            if (person.notifyOnBirthday && person.lastNotifiedYear !== currentYear) {
-              const text = fillTemplate(settings.birthdayTemplate || '🎂 Bugün {isim} için doğum günü!', templateData);
-              const result = await sendTelegramAlert(settings.botToken, targetChatId, text);
-              if (result.success) {
-                await pool.request()
-                  .input('id', mssql.NVarChar, person.id)
-                  .input('year', mssql.Int, currentYear)
-                  .query('UPDATE birthdays SET lastNotifiedYear = @year WHERE id = @id');
-                console.log(`[Cron] Birthday alert sent for ${person.name} (${userId})`);
+        if (!isBirthdayMinute && !isReminderMinute) continue;
+
+        const birthdaysResult = await pool.request()
+          .input('userId', mssql.NVarChar, userId)
+          .query('SELECT * FROM birthdays WHERE userId = @userId');
+        
+        for (const person of birthdaysResult.recordset) {
+          try {
+            const [yStr, mStr, dStr] = person.birthDate.split('-');
+            const bYear = parseInt(yStr, 10);
+            const bMonth = parseInt(mStr, 10) - 1;
+            const bDay = parseInt(dStr, 10);
+            const targetChatId = person.telegramChatId || settings.defaultChatId;
+            const turningAge = currentYear - bYear;
+            const zodiac = getZodiacSign(person.birthDate);
+
+            const templateData = {
+              name: person.name,
+              date: person.birthDate,
+              age: turningAge,
+              zodiac: zodiac
+            };
+
+            // Birthday Alert
+            if (isBirthdayMinute && bMonth === currentMonth && bDay === currentDay) {
+              if (person.notifyOnBirthday && person.lastNotifiedYear !== currentYear) {
+                const text = fillTemplate(settings.birthdayTemplate || '🎂 Bugün {isim} için doğum günü!', templateData);
+                const result = await sendTelegramAlert(settings.botToken, targetChatId, text);
+                if (result.success) {
+                  await pool.request()
+                    .input('id', mssql.NVarChar, person.id)
+                    .input('year', mssql.Int, currentYear)
+                    .query('UPDATE birthdays SET lastNotifiedYear = @year WHERE id = @id');
+                  console.log(`[Cron] Birthday alert sent for ${person.name} (${userId})`);
+                }
               }
             }
-          }
 
-          if (!isMidnightCheck) {
-            let nextBday = new Date(currentYear, bMonth, bDay);
-            nextBday.setHours(0,0,0,0);
-            const today = new Date(istanbulNow.getFullYear(), istanbulNow.getMonth(), istanbulNow.getDate());
-            if (nextBday.getTime() < today.getTime()) nextBday = new Date(currentYear + 1, bMonth, bDay);
-            const daysLeft = Math.round((nextBday.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-            const reminderDays = person.reminderDaysBefore ?? 3;
+            // Reminder Alert
+            if (isReminderMinute) {
+              let nextBday = new Date(currentYear, bMonth, bDay);
+              nextBday.setHours(0,0,0,0);
+              const today = new Date(istanbulNow.getFullYear(), istanbulNow.getMonth(), istanbulNow.getDate());
+              if (nextBday.getTime() < today.getTime()) nextBday = new Date(currentYear + 1, bMonth, bDay);
+              const daysLeft = Math.round((nextBday.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+              const reminderDays = person.reminderDaysBefore ?? 3;
 
-            if (daysLeft > 0 && daysLeft <= reminderDays) {
-              const text = fillTemplate(settings.reminderTemplate || '🔔 {isim} için {kalan_gun} gün kaldı!', { ...templateData, daysLeft });
-              await sendTelegramAlert(settings.botToken, targetChatId, text);
-              console.log(`[Cron] Reminder alert sent for ${person.name} (${userId}) - ${daysLeft} days left`);
+              if (daysLeft > 0 && daysLeft <= reminderDays) {
+                const text = fillTemplate(settings.reminderTemplate || '🔔 {isim} için {kalan_gun} gün kaldı!', { ...templateData, daysLeft });
+                await sendTelegramAlert(settings.botToken, targetChatId, text);
+                console.log(`[Cron] Reminder alert sent for ${person.name} (${userId}) - ${daysLeft} days left`);
+              }
             }
+          } catch (personErr) {
+            console.error(`[Cron] Error processing person ${person.id}:`, personErr);
           }
-        } catch (personErr) {
-          console.error(`[Cron] Error processing person ${person.id}:`, personErr);
         }
+      } catch (userErr) {
+        console.error(`[Cron] Error processing user ${user.id}:`, userErr);
       }
     }
-    console.log(`[Cron] Finished check.`);
   } catch (err) {
     console.error('[Cron] Multi-tenant error:', err);
   }
@@ -623,21 +677,14 @@ async function processAllUsersAlerts(isMidnightCheck: boolean) {
 // Manual trigger for testing
 app.post('/api/telegram/check-now', authenticateToken, async (req: any, res) => {
   try {
-    // Only allow user to trigger their own alerts or admin to trigger all
-    // For simplicity, we just trigger the full process but it could be optimized
-    await processAllUsersAlerts(true); // Check birthdays
-    await processAllUsersAlerts(false); // Check reminders
+    await processAllUsersAlerts(); 
     res.json({ success: true, message: 'Bildirimler manuel olarak tetiklendi.' });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
 });
 
-cron.schedule('0 0 * * *', () => processAllUsersAlerts(true), {
-  timezone: "Europe/Istanbul"
-});
-
-cron.schedule('0 9 * * *', () => processAllUsersAlerts(false), {
+cron.schedule('* * * * *', () => processAllUsersAlerts(), {
   timezone: "Europe/Istanbul"
 });
 
