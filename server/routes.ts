@@ -19,6 +19,7 @@ import {
 } from './security';
 import {
   contactLimit,
+  contactLimitBreakdown,
   featureEnabled,
   getActiveLicense,
   licenseStatus,
@@ -328,6 +329,7 @@ export function registerRoutes(app: Express): void {
       license: status,
       plan: tenantPlan(session.tenantId),
       features: planDef(tenantPlan(session.tenantId)).features,
+      limits: contactLimitBreakdown(session.tenantId),
     });
   });
 
@@ -731,7 +733,12 @@ export function registerRoutes(app: Express): void {
   app.get('/api/license', requireAuth, (req, res) => {
     const { session } = req as Authed;
     const status = licenseStatus(session.tenantId);
-    res.json({ ...status, plan: tenantPlan(session.tenantId), features: planDef(tenantPlan(session.tenantId)).features });
+    res.json({
+      ...status,
+      plan: tenantPlan(session.tenantId),
+      features: planDef(tenantPlan(session.tenantId)).features,
+      limits: contactLimitBreakdown(session.tenantId),
+    });
   });
 
   // ---------- SUPER ADMIN ----------
@@ -739,7 +746,7 @@ export function registerRoutes(app: Express): void {
   app.get('/api/super/tenants', requireSuper, (_req, res) => {
     const rows = db
       .prepare(
-        `SELECT t.id, t.name, t.owner_email, t.created_at,
+        `SELECT t.id, t.name, t.owner_email, t.extra_contacts, t.created_at,
                 (SELECT u.username FROM users u WHERE u.tenant_id = t.id ORDER BY u.created_at LIMIT 1) AS owner_username,
                 (SELECT COUNT(*) FROM contacts c WHERE c.tenant_id = t.id) AS contact_count,
                 (SELECT l.plan FROM licenses l WHERE l.tenant_id = t.id AND l.status='active' ORDER BY l.end_date DESC LIMIT 1) AS plan,
@@ -748,6 +755,20 @@ export function registerRoutes(app: Express): void {
       )
       .all();
     res.json(rows);
+  });
+
+  // Grant extra contact slots within the same plan (paid top-up).
+  app.put('/api/super/tenants/:id/extra-contacts', requireSuper, (req, res) => {
+    const tenantId = req.params.id;
+    const tenant = db.prepare('SELECT id FROM tenants WHERE id = ?').get(tenantId);
+    if (!tenant) return fail(res, 404, 'İşletme bulunamadı.');
+    const raw = Number(req.body?.extra ?? req.body?.extra_contacts ?? 0);
+    if (!Number.isFinite(raw) || raw < 0 || raw > 100000) {
+      return fail(res, 400, 'Geçerli bir ek kişi sayısı girin (0-100000).');
+    }
+    const extra = Math.floor(raw);
+    db.prepare('UPDATE tenants SET extra_contacts = ? WHERE id = ?').run(extra, tenantId);
+    res.json({ success: true, extra, limits: contactLimitBreakdown(tenantId) });
   });
 
   app.get('/api/super/tenants/:id', requireSuper, (req, res) => {

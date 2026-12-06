@@ -9,6 +9,7 @@ import {
   Layers,
   Mail,
   MessageCircle,
+  RefreshCw,
   Send,
   ShieldCheck,
   Sparkles,
@@ -203,6 +204,9 @@ export function Landing() {
           <div className="mx-auto max-w-2xl text-center">
             <h2 className="text-3xl font-extrabold tracking-tight text-slate-900 sm:text-4xl">{t('pricing.title')}</h2>
             <p className="mt-3 text-base text-slate-600">{t('pricing.sub')}</p>
+            <p className="mx-auto mt-2 max-w-xl text-xs text-slate-500">
+              Kişi limitiniz dolduğunda paketinizi değiştirmek zorunda değilsiniz: aynı pakette cüzi bir ücretle ek kişi kontenjanı tanımlanır.
+            </p>
           </div>
           <div className="mt-12 grid gap-5 md:grid-cols-2 xl:grid-cols-5">
             {PLAN_ORDER.map((id: PlanId) => {
@@ -273,37 +277,86 @@ export function Landing() {
       </section>
 
       {/* Footer */}
-      <footer className="border-t border-slate-200 bg-white py-10">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          <div className="flex flex-col justify-between gap-6 md:flex-row">
-            <div>
+      <footer className="border-t border-slate-200 bg-slate-50">
+        <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8 lg:py-16">
+          <div className="grid gap-10 sm:grid-cols-2 lg:grid-cols-12">
+            {/* Brand + description + badges */}
+            <div className="sm:col-span-2 lg:col-span-4">
               <div className="flex items-center gap-2">
-                <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-600 text-white"><Cake className="h-4 w-4" /></span>
-                <span className="font-extrabold text-slate-900">Polimersoft</span>
+                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-600 text-white"><Cake className="h-5 w-5" /></span>
+                <span className="text-lg font-extrabold tracking-tight text-slate-900">Polimersoft</span>
               </div>
-              <p className="mt-2 max-w-xs text-xs text-slate-500">{site?.about_text || 'Müşteri sadakati için özel gün otomasyonu.'}</p>
+              <p className="mt-3 max-w-sm text-sm leading-relaxed text-slate-600">
+                {site?.about_text || 'İşletmelerin müşteri sadakatini güçlendiren çok kanallı özel gün otomasyonu.'}
+              </p>
+              <div className="mt-4 flex flex-wrap gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600">
+                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" /> KVKK uyumlu
+                </span>
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600">
+                  <Globe2 className="h-3.5 w-3.5 text-brand-500" /> 5 dil
+                </span>
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600">
+                  <MessageCircle className="h-3.5 w-3.5 text-emerald-500" /> Otomatik gönderim
+                </span>
+              </div>
             </div>
-            <div className="flex flex-wrap gap-x-10 gap-y-4 text-xs">
-              <div>
-                <p className="mb-2 font-bold text-slate-900">{t('footer.legal')}</p>
-                <ul className="space-y-1.5 text-slate-500">
-                  <li><a className="hover:text-brand-600" href="/kvkk">{t('footer.kvkk')}</a></li>
-                  <li><a className="hover:text-brand-600" href="/cerez-politikasi">{t('footer.cookie')}</a></li>
-                  <li><a className="hover:text-brand-600" href="/gizlilik-politikasi">{t('footer.privacy')}</a></li>
-                  <li><a className="hover:text-brand-600" href="/kullanim-kosullari">{t('footer.terms')}</a></li>
-                </ul>
-              </div>
-              <div>
-                <p className="mb-2 font-bold text-slate-900">{t('footer.contact')}</p>
-                <ul className="space-y-1.5 text-slate-500">
-                  <li><a className="hover:text-brand-600" href={`mailto:${site?.support_email || 'info@polimersoft.com'}`}>{site?.support_email || 'info@polimersoft.com'}</a></li>
-                  {hasWhatsapp && <li><a className="hover:text-emerald-600" href={waLink(whatsapp, 'Destek')} target="_blank" rel="noreferrer">WhatsApp</a></li>}
-                </ul>
-              </div>
+
+            {/* Product */}
+            <div className="lg:col-span-2">
+              <p className="mb-3 text-xs font-bold uppercase tracking-wide text-slate-900">{t('footer.product')}</p>
+              <ul className="space-y-2 text-sm text-slate-600">
+                <li><a className="hover:text-brand-600" href="#modules">{t('nav.modules')}</a></li>
+                <li><a className="hover:text-brand-600" href="#pricing">{t('nav.pricing')}</a></li>
+                <li><a className="hover:text-brand-600" href="#security">{t('nav.features')}</a></li>
+                <li><button className="hover:text-brand-600" onClick={() => navigate('/login?register=1')}>{t('hero.cta')}</button></li>
+              </ul>
+            </div>
+
+            {/* Legal */}
+            <div className="lg:col-span-3">
+              <p className="mb-3 text-xs font-bold uppercase tracking-wide text-slate-900">{t('footer.legal')}</p>
+              <ul className="space-y-2 text-sm text-slate-600">
+                <li><a className="hover:text-brand-600" href="/kvkk">{t('footer.kvkk')}</a></li>
+                <li><a className="hover:text-brand-600" href="/cerez-politikasi">{t('footer.cookie')}</a></li>
+                <li><a className="hover:text-brand-600" href="/gizlilik-politikasi">{t('footer.privacy')}</a></li>
+                <li><a className="hover:text-brand-600" href="/kullanim-kosullari">{t('footer.terms')}</a></li>
+              </ul>
+            </div>
+
+            {/* Contact */}
+            <div className="sm:col-span-2 lg:col-span-3">
+              <p className="mb-3 text-xs font-bold uppercase tracking-wide text-slate-900">{t('footer.contact')}</p>
+              <ul className="space-y-2 text-sm text-slate-600">
+                <li className="flex items-center gap-2">
+                  <Mail className="h-4 w-4 text-slate-400" />
+                  <a className="hover:text-brand-600" href={`mailto:${supportEmail}`}>{supportEmail}</a>
+                </li>
+                {hasWhatsapp && (
+                  <li className="flex items-center gap-2">
+                    <MessageCircle className="h-4 w-4 text-emerald-500" />
+                    <a className="hover:text-emerald-600" href={waLink(whatsapp, 'Destek')} target="_blank" rel="noreferrer">WhatsApp destek</a>
+                  </li>
+                )}
+                <li className="flex items-center gap-2">
+                  <RefreshCw className="h-4 w-4 text-slate-400" />
+                  <span>Hafta içi 09:00–18:00 (GMT+3)</span>
+                </li>
+              </ul>
+              {!hasWhatsapp && (
+                <a href={quoteLink('Bilgi')} className="mt-4 inline-block">
+                  <Button size="sm" variant="secondary"><Mail className="h-3.5 w-3.5" /> Teklif al</Button>
+                </a>
+              )}
             </div>
           </div>
-          <div className="mt-8 border-t border-slate-100 pt-5 text-center text-[11px] text-slate-400">
-            © {new Date().getFullYear()} Polimersoft. {t('footer.rights')}
+
+          <div className="mt-10 flex flex-col items-center justify-between gap-3 border-t border-slate-200 pt-6 text-[11px] text-slate-500 sm:flex-row">
+            <p>© {new Date().getFullYear()} Polimersoft. {t('footer.rights')}</p>
+            <div className="flex items-center gap-4">
+              <a className="hover:text-brand-600" href="/kvkk">{t('footer.kvkk')}</a>
+              <a className="hover:text-brand-600" href="/kullanim-kosullari">{t('footer.terms')}</a>
+            </div>
           </div>
         </div>
       </footer>

@@ -71,7 +71,22 @@ export function featureEnabled(tenantId: string, feature: keyof PlanFeatures): b
 }
 
 export function contactLimit(tenantId: string): number | null {
-  return planDef(tenantPlan(tenantId)).maxContacts;
+  const base = planDef(tenantPlan(tenantId)).maxContacts;
+  if (base === null) return null; // plan is unlimited
+  const row = getDb()
+    .prepare('SELECT extra_contacts FROM tenants WHERE id = ?')
+    .get(tenantId) as { extra_contacts: number } | undefined;
+  const extra = Math.max(0, Number(row?.extra_contacts || 0));
+  return base + extra;
+}
+
+export function contactLimitBreakdown(tenantId: string): { base: number | null; extra: number; total: number | null } {
+  const base = planDef(tenantPlan(tenantId)).maxContacts;
+  const row = getDb()
+    .prepare('SELECT extra_contacts FROM tenants WHERE id = ?')
+    .get(tenantId) as { extra_contacts: number } | undefined;
+  const extra = Math.max(0, Number(row?.extra_contacts || 0));
+  return { base, extra, total: base === null ? null : base + extra };
 }
 
 export function templateLimit(tenantId: string): number | null {

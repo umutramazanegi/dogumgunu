@@ -53,7 +53,7 @@ export const PLANS: Record<PlanId, PlanDef> = {
   trial: {
     id: 'trial',
     days: 7,
-    maxContacts: 15,
+    maxContacts: 5,
     maxTemplates: 2,
     popular: false,
     features: { ...BASE_OFF, manualWhatsapp: true },
@@ -61,7 +61,7 @@ export const PLANS: Record<PlanId, PlanDef> = {
   monthly: {
     id: 'monthly',
     days: 30,
-    maxContacts: 150,
+    maxContacts: 50,
     maxTemplates: 10,
     popular: false,
     features: { ...BASE_OFF, manualWhatsapp: true, autoTelegram: true, autoEmail: true },
@@ -69,7 +69,7 @@ export const PLANS: Record<PlanId, PlanDef> = {
   quarterly: {
     id: 'quarterly',
     days: 90,
-    maxContacts: 500,
+    maxContacts: 100,
     maxTemplates: 25,
     popular: true,
     features: {
@@ -86,7 +86,7 @@ export const PLANS: Record<PlanId, PlanDef> = {
   semiannual: {
     id: 'semiannual',
     days: 180,
-    maxContacts: 2000,
+    maxContacts: 300,
     maxTemplates: null,
     popular: false,
     features: {

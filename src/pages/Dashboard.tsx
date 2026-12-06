@@ -199,6 +199,40 @@ export function Dashboard() {
               <StatCard label={t('dash.failed')} value={stats?.failed ?? 0} icon={X} tone="text-amber-600 bg-amber-50" />
             </div>
 
+            {me?.limits && (
+              <Card className="p-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-bold text-slate-900">Kişi kotası</p>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      {me.limits.total === null
+                        ? `${me.limits.base === null ? 'Sınırsız' : me.limits.base} kişi — sınırsız paket`
+                        : `${stats?.contacts ?? 0} / ${me.limits.total} kişi kullanılıyor`}
+                      {me.limits.extra > 0 && ` (${me.limits.base ?? 'sınırsız'} + ${me.limits.extra} ek kontenjan)`}
+                    </p>
+                  </div>
+                  {me.limits.total !== null && (
+                    <div className="w-full sm:w-64">
+                      <div className="h-2 overflow-hidden rounded-full bg-slate-100">
+                        <div
+                          className={cn(
+                            'h-full rounded-full transition-all',
+                            (stats?.contacts ?? 0) >= me.limits.total ? 'bg-rose-500' : (stats?.contacts ?? 0) / me.limits.total > 0.8 ? 'bg-amber-500' : 'bg-emerald-500',
+                          )}
+                          style={{ width: `${Math.min(100, Math.round(((stats?.contacts ?? 0) / me.limits.total) * 100))}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+                {me.limits.total !== null && (stats?.contacts ?? 0) >= me.limits.total && (
+                  <p className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
+                    Kişi limitiniz doldu. Aynı pakette ek kişi kontenjanı için info@polimersoft.com adresine yazın.
+                  </p>
+                )}
+              </Card>
+            )}
+
             <Card className="p-5">
               <div className="mb-3 flex items-center justify-between">
                 <h2 className="text-sm font-bold text-slate-900">{t('dash.today')}</h2>

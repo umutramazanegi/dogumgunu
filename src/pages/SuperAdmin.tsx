@@ -29,6 +29,7 @@ export function SuperAdmin() {
   const [stats, setStats] = useState<{ tenants: number; contacts: number; sent: number; activeLicenses: number } | null>(null);
   const [tab, setTab] = useState<'tenants' | 'site'>('tenants');
   const [licenseModal, setLicenseModal] = useState<SuperTenant | null>(null);
+  const [extraModal, setExtraModal] = useState<SuperTenant | null>(null);
   const [toast, setToast] = useState('');
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
@@ -108,8 +109,12 @@ export function SuperAdmin() {
         </div>
 
         {tab === 'tenants' && (
-          <div className="overflow-hidden rounded-2xl border border-white/10">
-            <table className="w-full text-left text-sm">
+          <div className="space-y-3">
+            <p className="text-[11px] text-slate-400">
+              Kişi sütunundaki <span className="font-semibold text-emerald-400">+N</span> değeri, paket limitinin üzerine verilen ücretli ek kontenjandır.
+            </p>
+            <div className="overflow-x-auto rounded-2xl border border-white/10">
+            <table className="w-full min-w-[760px] text-left text-sm">
               <thead className="bg-white/5 text-xs uppercase text-slate-400">
                 <tr><th className="px-4 py-3">İşletme</th><th className="px-4 py-3">Sahip</th><th className="px-4 py-3">Kişi</th><th className="px-4 py-3">Paket</th><th className="px-4 py-3">Bitiş</th><th className="px-4 py-3"></th></tr>
               </thead>
@@ -119,17 +124,22 @@ export function SuperAdmin() {
                   <tr key={t.id} className="hover:bg-white/5">
                     <td className="px-4 py-3 font-semibold">{t.name}</td>
                     <td className="px-4 py-3 text-slate-300">{t.owner_username || '—'}<br /><span className="text-[11px] text-slate-500">{t.owner_email}</span></td>
-                    <td className="px-4 py-3">{t.contact_count}</td>
+                    <td className="px-4 py-3">
+                      <span className="font-semibold">{t.contact_count}</span>
+                      {t.extra_contacts > 0 && <span className="ml-1 text-[11px] text-emerald-400">+{t.extra_contacts}</span>}
+                    </td>
                     <td className="px-4 py-3">{t.plan ? <Badge tone="brand">{PLANS[t.plan as PlanId] ? t.plan : t.plan}</Badge> : <Badge>yok</Badge>}</td>
                     <td className="px-4 py-3 text-xs text-slate-400">{t.end_date ? new Date(t.end_date).toLocaleDateString('tr-TR') : '—'}</td>
                     <td className="px-4 py-3 text-right">
                       <button onClick={() => setLicenseModal(t)} className="mr-2 rounded-lg bg-brand-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-brand-700">Lisans</button>
+                      <button onClick={() => setExtraModal(t)} className="mr-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20">+Kişi</button>
                       <button onClick={async () => { if (confirm('İşletme tamamen silinsin mi?')) { await api.del(`/super/tenants/${t.id}`); load(); } }} className="rounded-lg p-1.5 text-rose-400 hover:bg-rose-500/10"><Trash2 className="h-4 w-4" /></button>
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
+            </div>
           </div>
         )}
 
@@ -154,7 +164,50 @@ export function SuperAdmin() {
       </div>
 
       <LicenseModal tenant={licenseModal} onClose={() => setLicenseModal(null)} onSaved={() => { setLicenseModal(null); notify('Lisans güncellendi.'); load(); }} />
+      <ExtraContactsModal tenant={extraModal} onClose={() => setExtraModal(null)} onSaved={() => { setExtraModal(null); notify('Ek kişi kontenjanı güncellendi.'); load(); }} />
     </div>
+  );
+}
+
+function ExtraContactsModal({ tenant, onClose, onSaved }: { tenant: SuperTenant | null; onClose: () => void; onSaved: () => void }) {
+  const [extra, setExtra] = useState('0');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (tenant) setExtra(String(tenant.extra_contacts || 0));
+  }, [tenant]);
+
+  if (!tenant) return null;
+  const base = PLANS[(tenant.plan as PlanId)]?.maxContacts ?? null;
+  const total = base === null ? 'Sınırsız' : `${base + (Number(extra) || 0)} kişi`;
+
+  const submit = async () => {
+    setBusy(true);
+    try {
+      await api.put(`/super/tenants/${tenant.id}/extra-contacts`, { extra: Number(extra) || 0 });
+      onSaved();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal open={!!tenant} onClose={onClose} title={`Ek kişi kontenjanı · ${tenant.name}`}>
+      <div className="space-y-3">
+        <div className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
+          Paket: <b>{tenant.plan || 'yok'}</b> · {base === null ? 'sınırsız' : `${base} kişi`} · Kullanılan: <b>{tenant.contact_count}</b>
+        </div>
+        <div>
+          <Label>Ek kişi sayısı (paket limitine eklenir)</Label>
+          <Input type="number" min={0} max={100000} value={extra} onChange={(e) => setExtra(e.target.value)} />
+          <p className="mt-1 text-[11px] text-slate-400">Yeni toplam limit: {total}</p>
+        </div>
+        <p className="rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
+          Aynı pakette kalan müşteriler için cüzi ücretle ek kontenjan verin; bu değer yeni pakete geçilince sıfırlanmaz, siz istediğinizde güncellersiniz.
+        </p>
+        <Button full onClick={submit} disabled={busy}>{busy ? 'Kaydediliyor…' : 'Kaydet'}</Button>
+      </div>
+    </Modal>
   );
 }
 

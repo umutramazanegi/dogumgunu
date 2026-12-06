@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS tenants (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
   owner_email TEXT,
+  extra_contacts INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
 );
 
@@ -266,6 +267,7 @@ function migrate(): void {
   ensureColumn('contacts', 'is_vip', 'is_vip INTEGER NOT NULL DEFAULT 0');
   ensureColumn('users', 'email_verified', 'email_verified INTEGER NOT NULL DEFAULT 0');
   ensureColumn('channel_settings', 'reminder_days', 'reminder_days INTEGER NOT NULL DEFAULT 3');
+  ensureColumn('tenants', 'extra_contacts', 'extra_contacts INTEGER NOT NULL DEFAULT 0');
 }
 
 export function initDb(): void {

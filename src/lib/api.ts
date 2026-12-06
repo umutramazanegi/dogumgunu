@@ -6,6 +6,7 @@ export interface Me {
   license: { state: 'active' | 'expiring' | 'expired' | 'none'; daysLeft: number | null; license: { plan: string; end_date: string } | null };
   plan: string;
   features: PlanFeatures;
+  limits: { base: number | null; extra: number; total: number | null };
 }
 
 export interface Contact {
@@ -87,6 +88,7 @@ export interface SuperTenant {
   owner_email: string | null;
   owner_username: string | null;
   contact_count: number;
+  extra_contacts: number;
   plan: string | null;
   end_date: string | null;
   created_at: string;
