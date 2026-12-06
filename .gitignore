@@ -13,3 +13,7 @@ data/
 *.db-shm
 *.db-wal
 *.sqlite
+
+tmp*.log
+tmp*.err
+tmpdata/
