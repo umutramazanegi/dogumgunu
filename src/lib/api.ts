@@ -41,6 +41,23 @@ export interface ChannelSetting {
   reminder_days: number;
   config: Record<string, string>;
   has_config: boolean;
+  platform_ready: boolean;
+  mode: 'platform' | 'api' | 'link' | 'none';
+}
+
+export interface UpgradeRequest {
+  id: string;
+  tenant_id: string;
+  requested_plan: string;
+  note: string | null;
+  status: 'pending' | 'contacted' | 'closed';
+  admin_note: string | null;
+  created_at: string;
+  handled_at: string | null;
+  tenant_name?: string;
+  owner_email?: string | null;
+  owner_username?: string | null;
+  current_plan?: string | null;
 }
 
 export interface Coupon {

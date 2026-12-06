@@ -146,6 +146,18 @@ CREATE TABLE IF NOT EXISTS site_settings (
   value TEXT
 );
 
+CREATE TABLE IF NOT EXISTS upgrade_requests (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  requested_plan TEXT NOT NULL,
+  note TEXT,
+  status TEXT NOT NULL DEFAULT 'pending',
+  admin_note TEXT,
+  created_at TEXT NOT NULL,
+  handled_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_upgrade_requests ON upgrade_requests(tenant_id, status);
+
 CREATE TABLE IF NOT EXISTS public_messages (
   id TEXT PRIMARY KEY,
   name TEXT,

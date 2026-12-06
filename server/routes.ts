@@ -214,9 +214,11 @@ export function registerRoutes(app: Express): void {
       ).run(uuid(), tenantId, 'trial', 'active', now, trialEnd, now);
       const channels = ['whatsapp', 'telegram', 'email'] as const;
       for (const ch of channels) {
+        // E-posta kanalı platformun kendi SMTP'siyle hazır gelir; kullanıcı ek ayar yapmak zorunda kalmaz.
+        const enabled = ch === 'email' ? 1 : 0;
         db.prepare(
-          'INSERT INTO channel_settings (id, tenant_id, channel, is_enabled, auto_send, send_time, updated_at) VALUES (?,?,?,0,0,?,?)',
-        ).run(uuid(), tenantId, ch, '09:00', now);
+          'INSERT INTO channel_settings (id, tenant_id, channel, is_enabled, auto_send, send_time, updated_at) VALUES (?,?,?,?,0,?,?)',
+        ).run(uuid(), tenantId, ch, enabled, '09:00', now);
       }
       db.prepare(
         'INSERT INTO message_templates (id, tenant_id, name, channel, body, is_active, created_at) VALUES (?,?,?,?,?,1,?)',
@@ -520,6 +522,8 @@ export function registerRoutes(app: Express): void {
     const rows = db.prepare('SELECT * FROM channel_settings WHERE tenant_id = ?').all(session.tenantId) as {
       channel: string; provider: string | null; config: string | null; is_enabled: number; auto_send: number; send_time: string; reminder_days: number;
     }[];
+    const site = getSiteSettings();
+    const platformEmailReady = Boolean(site.smtp_host && site.smtp_user);
     res.json(
       rows.map((r) => {
         const cfg = decryptJson<Record<string, unknown>>(r.config);
@@ -527,6 +531,10 @@ export function registerRoutes(app: Express): void {
         for (const [k, v] of Object.entries(cfg)) {
           masked[k] = /token|key|pass|secret/i.test(k) ? maskSecret(String(v)) : String(v);
         }
+        const hasOwnConfig = Object.keys(cfg).length > 0;
+        // "Hazır" = kullanıcı hiçbir şey yapmadan çalışabiliyor.
+        const platformReady =
+          r.channel === 'email' ? platformEmailReady || hasOwnConfig : r.channel === 'whatsapp' ? true : hasOwnConfig;
         return {
           channel: r.channel,
           provider: r.provider,
@@ -535,7 +543,14 @@ export function registerRoutes(app: Express): void {
           send_time: r.send_time,
           reminder_days: r.reminder_days,
           config: masked,
-          has_config: Object.keys(cfg).length > 0,
+          has_config: hasOwnConfig,
+          platform_ready: platformReady,
+          mode:
+            r.channel === 'email'
+              ? platformEmailReady || hasOwnConfig ? 'platform' : 'none'
+              : r.channel === 'whatsapp'
+                ? hasOwnConfig ? 'api' : 'link'
+                : hasOwnConfig ? 'api' : 'none',
         };
       }),
     );
@@ -746,6 +761,72 @@ export function registerRoutes(app: Express): void {
     });
   });
 
+  // ---------- UPGRADE REQUESTS ----------
+
+  app.get('/api/license/requests', requireAuth, (req, res) => {
+    const { session } = req as Authed;
+    res.json(
+      db
+        .prepare('SELECT * FROM upgrade_requests WHERE tenant_id = ? ORDER BY created_at DESC LIMIT 20')
+        .all(session.tenantId),
+    );
+  });
+
+  app.post('/api/license/request', requireAuth, (req, res) => {
+    const { session } = req as Authed;
+    if (!rateLimit(`upgrade:${session.tenantId}`, 5, 60 * 60 * 1000)) {
+      return fail(res, 429, 'Çok fazla talep gönderdiniz. Lütfen bir süre sonra tekrar deneyin.');
+    }
+    const plan = String(req.body?.plan || '') as PlanId;
+    if (!PLANS[plan]) return fail(res, 400, 'Geçerli bir paket seçin.');
+    const note = cleanString(req.body?.note, 1000);
+
+    const pending = db
+      .prepare("SELECT id FROM upgrade_requests WHERE tenant_id = ? AND status = 'pending' LIMIT 1")
+      .get(session.tenantId) as { id: string } | undefined;
+
+    if (pending) {
+      db.prepare('UPDATE upgrade_requests SET requested_plan = ?, note = ?, created_at = ? WHERE id = ?')
+        .run(plan, note, nowIso(), pending.id);
+    } else {
+      db.prepare(
+        'INSERT INTO upgrade_requests (id, tenant_id, requested_plan, note, status, created_at) VALUES (?,?,?,?,?,?)',
+      ).run(uuid(), session.tenantId, plan, note, 'pending', nowIso());
+    }
+    res.json({ success: true });
+  });
+
+  app.delete('/api/license/request', requireAuth, (req, res) => {
+    const { session } = req as Authed;
+    db.prepare("DELETE FROM upgrade_requests WHERE tenant_id = ? AND status = 'pending'").run(session.tenantId);
+    res.json({ success: true });
+  });
+
+  app.get('/api/super/requests', requireSuper, (_req, res) => {
+    const rows = db
+      .prepare(
+        `SELECT r.*, t.name AS tenant_name, t.owner_email,
+                (SELECT u.username FROM users u WHERE u.tenant_id = t.id ORDER BY u.created_at LIMIT 1) AS owner_username,
+                (SELECT l.plan FROM licenses l WHERE l.tenant_id = t.id AND l.status='active' ORDER BY l.end_date DESC LIMIT 1) AS current_plan
+         FROM upgrade_requests r JOIN tenants t ON t.id = r.tenant_id
+         ORDER BY CASE r.status WHEN 'pending' THEN 0 WHEN 'contacted' THEN 1 ELSE 2 END, r.created_at DESC
+         LIMIT 200`,
+      )
+      .all();
+    res.json(rows);
+  });
+
+  app.put('/api/super/requests/:id', requireSuper, (req, res) => {
+    const status = String(req.body?.status || '');
+    if (!['pending', 'contacted', 'closed'].includes(status)) return fail(res, 400, 'Geçersiz durum.');
+    const adminNote = cleanString(req.body?.admin_note, 1000);
+    const existing = db.prepare('SELECT id FROM upgrade_requests WHERE id = ?').get(req.params.id);
+    if (!existing) return fail(res, 404, 'Talep bulunamadı.');
+    db.prepare('UPDATE upgrade_requests SET status = ?, admin_note = ?, handled_at = ? WHERE id = ?')
+      .run(status, adminNote, status === 'pending' ? null : nowIso(), req.params.id);
+    res.json({ success: true });
+  });
+
   // ---------- SUPER ADMIN ----------
 
   app.get('/api/super/tenants', requireSuper, (_req, res) => {
@@ -859,6 +940,7 @@ export function registerRoutes(app: Express): void {
     const contactsCount = (db.prepare('SELECT COUNT(*) AS c FROM contacts').get() as { c: number }).c;
     const sentCount = (db.prepare("SELECT COUNT(*) AS c FROM send_logs WHERE status='sent'").get() as { c: number }).c;
     const activeLicenses = (db.prepare("SELECT COUNT(*) AS c FROM licenses WHERE status='active' AND end_date >= ?").get(nowIso()) as { c: number }).c;
-    res.json({ tenants: tenantsCount, contacts: contactsCount, sent: sentCount, activeLicenses });
+    const pendingRequests = (db.prepare("SELECT COUNT(*) AS c FROM upgrade_requests WHERE status='pending'").get() as { c: number }).c;
+    res.json({ tenants: tenantsCount, contacts: contactsCount, sent: sentCount, activeLicenses, pendingRequests });
   });
 }

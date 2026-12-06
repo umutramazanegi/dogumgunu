@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Cake, Crown, LogOut, RefreshCw, Settings, ShieldCheck, Trash2, Users } from 'lucide-react';
-import { api, type Me, type SuperTenant } from '../lib/api';
+import { BellRing, Cake, CheckCircle2, Crown, LogOut, RefreshCw, Settings, ShieldCheck, Trash2, Users } from 'lucide-react';
+import { api, type Me, type SuperTenant, type UpgradeRequest } from '../lib/api';
 import { navigate } from '../lib/router';
 import { Badge, Button, Card, Input, Label, Modal, Select, Textarea, cn } from '../components/ui';
 import { PLANS, PLAN_ORDER, type PlanId } from '../shared/plans';
@@ -26,8 +26,9 @@ const SITE_KEYS: { key: string; label: string; type?: 'text' | 'textarea' }[] = 
 export function SuperAdmin() {
   const [me, setMe] = useState<Me | null>(null);
   const [tenants, setTenants] = useState<SuperTenant[]>([]);
-  const [stats, setStats] = useState<{ tenants: number; contacts: number; sent: number; activeLicenses: number } | null>(null);
-  const [tab, setTab] = useState<'tenants' | 'site'>('tenants');
+  const [stats, setStats] = useState<{ tenants: number; contacts: number; sent: number; activeLicenses: number; pendingRequests: number } | null>(null);
+  const [tab, setTab] = useState<'tenants' | 'requests' | 'site'>('tenants');
+  const [requests, setRequests] = useState<UpgradeRequest[]>([]);
   const [licenseModal, setLicenseModal] = useState<SuperTenant | null>(null);
   const [extraModal, setExtraModal] = useState<SuperTenant | null>(null);
   const [toast, setToast] = useState('');
@@ -43,12 +44,17 @@ export function SuperAdmin() {
       setMe(meRes);
       const [t, s, cfg] = await Promise.all([
         api.get<SuperTenant[]>('/super/tenants'),
-        api.get<{ tenants: number; contacts: number; sent: number; activeLicenses: number }>('/super/stats'),
+        api.get<{ tenants: number; contacts: number; sent: number; activeLicenses: number; pendingRequests: number }>('/super/stats'),
         api.get<Record<string, string>>('/super/site-settings'),
       ]);
       setTenants(t);
       setStats(s);
       setSettings(cfg);
+      try {
+        setRequests(await api.get<UpgradeRequest[]>('/super/requests'));
+      } catch {
+        setRequests([]);
+      }
     } catch {
       navigate('/login');
     } finally {
@@ -59,6 +65,18 @@ export function SuperAdmin() {
   useEffect(() => { document.title = 'Süper Admin · Polimersoft'; load(); }, []);
 
   const logout = async () => { await api.post('/auth/logout'); navigate('/login'); };
+
+  const updateRequest = async (id: string, status: 'pending' | 'contacted' | 'closed') => {
+    try {
+      await api.put(`/super/requests/${id}`, { status });
+      setRequests(await api.get<UpgradeRequest[]>('/super/requests'));
+      const s = await api.get<{ pendingRequests: number }>('/super/stats');
+      setStats((prev) => (prev ? { ...prev, pendingRequests: s.pendingRequests } : prev));
+      notify('Talep güncellendi.');
+    } catch (e) {
+      notify((e as Error).message);
+    }
+  };
 
   const saveSettings = async () => {
     try {
@@ -86,12 +104,13 @@ export function SuperAdmin() {
       </header>
 
       <div className="mx-auto max-w-7xl px-4 py-6">
-        <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
           {[
             { label: 'İşletme', value: stats?.tenants ?? 0, icon: Cake },
             { label: 'Toplam kişi', value: stats?.contacts ?? 0, icon: Users },
             { label: 'Gönderilen', value: stats?.sent ?? 0, icon: RefreshCw },
             { label: 'Aktif lisans', value: stats?.activeLicenses ?? 0, icon: Crown },
+            { label: 'Bekleyen talep', value: stats?.pendingRequests ?? 0, icon: BellRing },
           ].map((s) => (
             <div key={s.label} className="rounded-2xl border border-white/10 bg-white/5 p-4">
               <div className="flex items-center justify-between">
@@ -103,7 +122,11 @@ export function SuperAdmin() {
         </div>
 
         <div className="mb-4 flex gap-1 rounded-xl bg-white/5 p-1">
-          {([['tenants', 'İşletmeler'], ['site', 'Site ayarları']] as const).map(([id, label]) => (
+            {([
+              ['tenants', 'İşletmeler'],
+              ['requests', `Talepler${stats?.pendingRequests ? ` (${stats.pendingRequests})` : ''}`],
+              ['site', 'Site ayarları'],
+            ] as const).map(([id, label]) => (
             <button key={id} onClick={() => setTab(id)} className={cn('rounded-lg px-3 py-1.5 text-xs font-semibold', tab === id ? 'bg-white text-slate-900' : 'text-slate-300')}>{label}</button>
           ))}
         </div>
@@ -139,6 +162,69 @@ export function SuperAdmin() {
                 ))}
               </tbody>
             </table>
+            </div>
+          </div>
+        )}
+
+        {tab === 'requests' && (
+          <div className="space-y-3">
+            <p className="text-[11px] text-slate-400">
+              Müşteri lisans yükseltmek istediğinde buraya düşer. Ödemeyi aldıktan sonra “Lisans” ekranından paketi tanımlayın, sonra talebi kapatın.
+            </p>
+            <div className="overflow-x-auto rounded-2xl border border-white/10">
+              <table className="w-full min-w-[820px] text-left text-sm">
+                <thead className="bg-white/5 text-xs uppercase text-slate-400">
+                  <tr>
+                    <th className="px-4 py-3">İşletme</th>
+                    <th className="px-4 py-3">İstenen paket</th>
+                    <th className="px-4 py-3">Mevcut</th>
+                    <th className="px-4 py-3">Not</th>
+                    <th className="px-4 py-3">Tarih</th>
+                    <th className="px-4 py-3">Durum</th>
+                    <th className="px-4 py-3"></th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/5">
+                  {requests.length === 0 && (
+                    <tr><td colSpan={7} className="px-4 py-8 text-center text-slate-400">Henüz talep yok.</td></tr>
+                  )}
+                  {requests.map((r) => (
+                    <tr key={r.id} className="hover:bg-white/5">
+                      <td className="px-4 py-3">
+                        <p className="font-semibold">{r.tenant_name}</p>
+                        <p className="text-[11px] text-slate-500">{r.owner_username} · {r.owner_email}</p>
+                      </td>
+                      <td className="px-4 py-3"><Badge tone="brand">{r.requested_plan}</Badge></td>
+                      <td className="px-4 py-3 text-xs text-slate-400">{r.current_plan || '—'}</td>
+                      <td className="max-w-[220px] px-4 py-3 text-xs text-slate-400">{r.note || '—'}</td>
+                      <td className="px-4 py-3 text-xs text-slate-400">{new Date(r.created_at).toLocaleString('tr-TR')}</td>
+                      <td className="px-4 py-3">
+                        <Badge tone={r.status === 'pending' ? 'amber' : r.status === 'contacted' ? 'brand' : 'slate'}>
+                          {r.status === 'pending' ? 'Bekliyor' : r.status === 'contacted' ? 'İletişimde' : 'Kapatıldı'}
+                        </Badge>
+                      </td>
+                      <td className="px-4 py-3 text-right whitespace-nowrap">
+                        {r.status !== 'contacted' && (
+                          <button
+                            onClick={() => updateRequest(r.id, 'contacted')}
+                            className="mr-1 rounded-lg border border-brand-500/40 bg-brand-500/10 px-2 py-1 text-[11px] font-semibold text-brand-300 hover:bg-brand-500/20"
+                          >
+                            İletişime geçtim
+                          </button>
+                        )}
+                        {r.status !== 'closed' && (
+                          <button
+                            onClick={() => updateRequest(r.id, 'closed')}
+                            className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/20"
+                          >
+                            Kapat
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           </div>
         )}

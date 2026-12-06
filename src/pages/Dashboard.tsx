@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { LanguageSwitcher } from '../components/LanguageSwitcher';
-import { api, type ChannelSetting, type Contact, type Coupon, type Me, type SendLog, type Stats, type Template } from '../lib/api';
+import { api, type ChannelSetting, type Contact, type Coupon, type Me, type SendLog, type Stats, type Template, type UpgradeRequest } from '../lib/api';
 import { navigate } from '../lib/router';
 import { Badge, Button, Card, Input, Label, Modal, Select, Textarea, cn } from '../components/ui';
 import { PLANS, planDef } from '../shared/plans';
@@ -356,20 +356,64 @@ export function Dashboard() {
 
         {tab === 'channels' && (
           <div className="space-y-4 fade-in">
-            <h2 className="text-sm font-bold text-slate-900">{t('dash.channels')}</h2>
-            <div className="grid gap-3 md:grid-cols-3">
-              {channels.map((c) => (
-                <Card key={c.channel} className="p-4">
-                  <div className="flex items-center justify-between">
-                    <p className="text-sm font-bold capitalize text-slate-900">{c.channel === 'email' ? 'E-posta' : c.channel}</p>
-                    <Badge tone={c.is_enabled && c.auto_send ? 'green' : 'slate'}>{c.is_enabled && c.auto_send ? 'Otomatik' : 'Kapalı'}</Badge>
-                  </div>
-                  <p className="mt-1 text-xs text-slate-500">{c.provider ? `Sağlayıcı: ${c.provider}` : 'Yapılandırılmadı'}</p>
-                  <p className="mt-0.5 text-xs text-slate-500">Saat: {c.send_time}</p>
-                  <Button size="sm" variant="secondary" className="mt-3 w-full" onClick={() => setEditingChannel(c)}>Yapılandır</Button>
-                </Card>
-              ))}
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">{t('dash.channels')}</h2>
+              <p className="mt-1 text-xs text-slate-500">
+                E-posta ve WhatsApp hiçbir ayar yapmadan çalışır. Otomatik gönderim istiyorsanız kanalı açın; Telegram için 2 dakikalık bağlama gerekir.
+              </p>
             </div>
+            <div className="grid gap-3 md:grid-cols-3">
+              {channels.map((c) => {
+                const title = c.channel === 'email' ? 'E-posta' : c.channel === 'whatsapp' ? 'WhatsApp' : 'Telegram';
+                const ready = c.platform_ready;
+                const modeLabel =
+                  c.mode === 'platform' ? 'Platform e-postası ile hazır' :
+                  c.mode === 'link' ? 'Tek tık WhatsApp linki hazır' :
+                  c.mode === 'api' ? 'API bağlı' : 'Bağlı değil';
+                return (
+                  <Card key={c.channel} className="flex flex-col p-4">
+                    <div className="flex items-center justify-between">
+                      <p className="text-sm font-bold text-slate-900">{title}</p>
+                      <Badge tone={ready ? 'green' : 'slate'}>{ready ? 'Hazır' : 'Kurulum gerekli'}</Badge>
+                    </div>
+                    <p className="mt-1 text-xs text-slate-500">{modeLabel}</p>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      Otomatik gönderim: {c.is_enabled && c.auto_send ? <b className="text-emerald-700">Açık</b> : 'Kapalı'}
+                    </p>
+                    <p className="mt-0.5 text-xs text-slate-500">Gönderim saati: {c.send_time}</p>
+                    <div className="mt-auto pt-3">
+                      <Button size="sm" variant={ready ? 'secondary' : 'primary'} className="w-full" onClick={() => setEditingChannel(c)}>
+                        {ready ? 'Ayarları düzenle' : 'Bağla'}
+                      </Button>
+                    </div>
+                  </Card>
+                );
+              })}
+            </div>
+
+            <Card className="p-4">
+              <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500">Kanal kurulum rehberi</h3>
+              <div className="mt-3 grid gap-3 sm:grid-cols-3">
+                <div className="rounded-xl bg-slate-50 p-3">
+                  <p className="text-xs font-bold text-slate-800">E-posta</p>
+                  <p className="mt-1 text-[11px] leading-relaxed text-slate-600">
+                    Hiçbir şey yapmanız gerekmez; Polimersoft altyapısı üzerinden gönderilir. Kendi SMTP sunucunuzu kullanmak isterseniz alanları doldurun.
+                  </p>
+                </div>
+                <div className="rounded-xl bg-slate-50 p-3">
+                  <p className="text-xs font-bold text-slate-800">WhatsApp</p>
+                  <p className="mt-1 text-[11px] leading-relaxed text-slate-600">
+                    Varsayılan olarak tek tık linkiyle çalışır (ücretsiz). Otomatik gönderim için Meta Cloud API, Evolution, Waha veya Green-API anahtarınızı ekleyin.
+                  </p>
+                </div>
+                <div className="rounded-xl bg-slate-50 p-3">
+                  <p className="text-xs font-bold text-slate-800">Telegram</p>
+                  <p className="mt-1 text-[11px] leading-relaxed text-slate-600">
+                    @BotFather’dan bot oluşturun, tokeni yapıştırın; sohbet ID’sini @userinfobot’tan alın. İki alan yeterli.
+                  </p>
+                </div>
+              </div>
+            </Card>
           </div>
         )}
 
@@ -440,8 +484,10 @@ export function Dashboard() {
                   </div>
                 ))}
               </div>
-              <p className="mt-5 text-xs text-slate-500">Yükseltmek için: <a className="font-semibold text-brand-600" href="mailto:info@polimersoft.com">info@polimersoft.com</a></p>
+              <p className="mt-5 text-xs text-slate-500">Yükseltmek için aşağıdan talep gönderin; ekibimiz sizinle iletişime geçer.</p>
             </Card>
+
+            <UpgradeRequestCard currentPlan={planKey} onDone={() => refreshAfter()} notify={notify} />
           </div>
         )}
       </div>
@@ -648,5 +694,127 @@ function TemplateModal({ open, onClose, onSaved, onError }: { open: boolean; onC
         <Button type="submit" full>Kaydet</Button>
       </form>
     </Modal>
+  );
+}
+
+function UpgradeRequestCard({
+  currentPlan,
+  onDone,
+  notify,
+}: {
+  currentPlan: string;
+  onDone: () => void;
+  notify: (m: string, type?: 'ok' | 'err') => void;
+}) {
+  const [plan, setPlan] = useState('quarterly');
+  const [note, setNote] = useState('');
+  const [requests, setRequests] = useState<UpgradeRequest[]>([]);
+  const [busy, setBusy] = useState(false);
+
+  const load = async () => {
+    try {
+      setRequests(await api.get<UpgradeRequest[]>('/license/requests'));
+    } catch {
+      setRequests([]);
+    }
+  };
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  const pending = requests.find((r) => r.status === 'pending');
+
+  const send = async () => {
+    setBusy(true);
+    try {
+      await api.post('/license/request', { plan, note });
+      notify('Talebiniz alındı. Ekibimiz kısa süre içinde sizinle iletişime geçecek.');
+      setNote('');
+      await load();
+      onDone();
+    } catch (err) {
+      notify((err as Error).message, 'err');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const cancel = async () => {
+    try {
+      await api.del('/license/request');
+      notify('Talep iptal edildi.');
+      await load();
+    } catch (err) {
+      notify((err as Error).message, 'err');
+    }
+  };
+
+  const statusLabel: Record<string, string> = {
+    pending: 'İnceleniyor',
+    contacted: 'İletişime geçildi',
+    closed: 'Kapatıldı',
+  };
+
+  return (
+    <Card className="p-5">
+      <h3 className="text-sm font-bold text-slate-900">Lisans yükseltme talebi</h3>
+      <p className="mt-1 text-xs text-slate-500">
+        Paketinizi yükseltmek istiyorsanız buradan talep bırakın. Talebiniz yönetim paneline düşer; ekibimiz size ulaşır ve ödemeyi onayladıktan sonra lisansınızı günceller.
+      </p>
+
+      {pending ? (
+        <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4">
+          <p className="text-sm font-semibold text-amber-900">
+            Talebiniz alındı: {PLANS[pending.requested_plan as keyof typeof PLANS] ? pending.requested_plan : pending.requested_plan} paketi
+          </p>
+          <p className="mt-1 text-xs text-amber-800">
+            Durum: <b>{statusLabel[pending.status] || pending.status}</b> · {new Date(pending.created_at).toLocaleString('tr-TR')}
+          </p>
+          {pending.note && <p className="mt-1 text-xs text-amber-800">Notunuz: {pending.note}</p>}
+          <Button size="sm" variant="ghost" className="mt-2" onClick={cancel}>Talebi iptal et</Button>
+        </div>
+      ) : (
+        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          <div>
+            <Label>Yükseltmek istediğiniz paket</Label>
+            <Select value={plan} onChange={(e) => setPlan(e.target.value)}>
+              <option value="monthly">Aylık (50 kişi)</option>
+              <option value="quarterly">3 Aylık (100 kişi)</option>
+              <option value="semiannual">6 Aylık (300 kişi)</option>
+              <option value="yearly">Yıllık (sınırsız)</option>
+            </Select>
+          </div>
+          <div>
+            <Label>Not (opsiyonel)</Label>
+            <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Örn. fatura bilgisi, kaç kişiye ihtiyacım var" />
+          </div>
+          <div className="sm:col-span-2">
+            <Button full onClick={send} disabled={busy}>
+              {busy ? 'Gönderiliyor…' : 'Talep gönder'}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {requests.length > 0 && (
+        <div className="mt-5">
+          <p className="text-[11px] font-bold uppercase tracking-wide text-slate-400">Talep geçmişi</p>
+          <ul className="mt-2 divide-y divide-slate-100 text-xs">
+            {requests.map((r) => (
+              <li key={r.id} className="flex items-center justify-between py-2">
+                <span className="text-slate-700">{r.requested_plan} paketi</span>
+                <span className="flex items-center gap-2">
+                  <Badge tone={r.status === 'pending' ? 'amber' : r.status === 'contacted' ? 'brand' : 'slate'}>
+                    {statusLabel[r.status] || r.status}
+                  </Badge>
+                  <span className="text-slate-400">{new Date(r.created_at).toLocaleDateString('tr-TR')}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </Card>
   );
 }
