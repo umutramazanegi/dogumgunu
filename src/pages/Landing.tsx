@@ -79,8 +79,12 @@ export function Landing() {
     document.title = 'Polimersoft · Doğum Günü ve Özel Gün Otomasyonu';
   }, []);
 
-  const whatsapp = site?.whatsapp_number || '905000000000';
+  const whatsapp = site?.whatsapp_number || '';
+  const hasWhatsapp = /\d{6,}/.test(whatsapp);
+  const supportEmail = site?.support_email || 'info@polimersoft.com';
   const prices = site?.plan_prices || {};
+  const quoteLink = (planName: string) =>
+    `mailto:${supportEmail}?subject=${encodeURIComponent(`Polimersoft ${planName} paketi hakkında bilgi`)}`;
 
   return (
     <div className="min-h-screen bg-white">
@@ -125,9 +129,10 @@ export function Landing() {
               <Button size="lg" onClick={() => navigate('/login?register=1')}>
                 {t('hero.cta')} <ArrowRight className="h-4 w-4 rtl-flip" />
               </Button>
-              <a href={waLink(whatsapp, 'Deneme')} target="_blank" rel="noreferrer">
+              <a href={hasWhatsapp ? waLink(whatsapp, 'Deneme') : quoteLink('Deneme')} target="_blank" rel="noreferrer">
                 <Button size="lg" variant="secondary">
-                  <MessageCircle className="h-4 w-4 text-emerald-600" /> {t('hero.cta2')}
+                  {hasWhatsapp ? <MessageCircle className="h-4 w-4 text-emerald-600" /> : <Mail className="h-4 w-4 text-brand-600" />}
+                  {hasWhatsapp ? t('hero.cta2') : 'E-posta ile yaz'}
                 </Button>
               </a>
             </div>
@@ -233,9 +238,10 @@ export function Landing() {
                       <FeatureLine key={f.key} ok={f.ok}>{t(f.key)}</FeatureLine>
                     ))}
                   </ul>
-                  <a href={waLink(whatsapp, t(`plan.${id}`))} target="_blank" rel="noreferrer" className="mt-4">
+                  <a href={hasWhatsapp ? waLink(whatsapp, t(`plan.${id}`)) : quoteLink(t(`plan.${id}`))} target="_blank" rel="noreferrer" className="mt-4">
                     <Button full size="sm" variant={p.popular ? 'primary' : 'secondary'}>
-                      <MessageCircle className="h-3.5 w-3.5" /> {t('pricing.cta')}
+                      {hasWhatsapp ? <MessageCircle className="h-3.5 w-3.5" /> : <Mail className="h-3.5 w-3.5" />}
+                      {hasWhatsapp ? t('pricing.cta') : t('pricing.contactOnly')}
                     </Button>
                   </a>
                 </div>
@@ -291,7 +297,7 @@ export function Landing() {
                 <p className="mb-2 font-bold text-slate-900">{t('footer.contact')}</p>
                 <ul className="space-y-1.5 text-slate-500">
                   <li><a className="hover:text-brand-600" href={`mailto:${site?.support_email || 'info@polimersoft.com'}`}>{site?.support_email || 'info@polimersoft.com'}</a></li>
-                  <li><a className="hover:text-emerald-600" href={waLink(whatsapp, 'Destek')} target="_blank" rel="noreferrer">WhatsApp</a></li>
+                  {hasWhatsapp && <li><a className="hover:text-emerald-600" href={waLink(whatsapp, 'Destek')} target="_blank" rel="noreferrer">WhatsApp</a></li>}
                 </ul>
               </div>
             </div>
@@ -303,15 +309,17 @@ export function Landing() {
       </footer>
 
       {/* Fixed WhatsApp support */}
-      <a
-        href={waLink(whatsapp, 'Destek')}
-        target="_blank"
-        rel="noreferrer"
-        className="fixed bottom-6 right-6 z-50 flex h-14 w-14 items-center justify-center rounded-full bg-emerald-500 text-white shadow-lg transition-transform hover:scale-105"
-        aria-label="WhatsApp destek"
-      >
-        <MessageCircle className="h-7 w-7" />
-      </a>
+      {hasWhatsapp && (
+        <a
+          href={waLink(whatsapp, 'Destek')}
+          target="_blank"
+          rel="noreferrer"
+          className="fixed bottom-6 right-6 z-50 flex h-14 w-14 items-center justify-center rounded-full bg-emerald-500 text-white shadow-lg transition-transform hover:scale-105"
+          aria-label="WhatsApp destek"
+        >
+          <MessageCircle className="h-7 w-7" />
+        </a>
+      )}
     </div>
   );
 }
