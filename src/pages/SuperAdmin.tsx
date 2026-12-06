@@ -1,0 +1,198 @@
+import React, { useEffect, useState } from 'react';
+import { Cake, Crown, LogOut, RefreshCw, Settings, ShieldCheck, Trash2, Users } from 'lucide-react';
+import { api, type Me, type SuperTenant } from '../lib/api';
+import { navigate } from '../lib/router';
+import { Badge, Button, Card, Input, Label, Modal, Select, Textarea, cn } from '../components/ui';
+import { PLANS, PLAN_ORDER, type PlanId } from '../shared/plans';
+
+const SITE_KEYS: { key: string; label: string; type?: 'text' | 'textarea' }[] = [
+  { key: 'brand_name', label: 'Marka adı' },
+  { key: 'whatsapp_number', label: 'WhatsApp numarası (905XXXXXXXXX)' },
+  { key: 'support_email', label: 'Destek e-postası' },
+  { key: 'plan_prices', label: 'Paket fiyatları (JSON: {"monthly":"₺299"})' },
+  { key: 'about_text', label: 'Hakkımızda', type: 'textarea' },
+  { key: 'contact_text', label: 'İletişim metni', type: 'textarea' },
+  { key: 'smtp_host', label: 'SMTP Host' },
+  { key: 'smtp_port', label: 'SMTP Port' },
+  { key: 'smtp_user', label: 'SMTP Kullanıcı' },
+  { key: 'smtp_pass', label: 'SMTP Şifre' },
+  { key: 'smtp_from', label: 'SMTP Gönderen' },
+  { key: 'kvkk_text', label: 'KVKK metni', type: 'textarea' },
+  { key: 'cookie_policy_text', label: 'Çerez politikası', type: 'textarea' },
+  { key: 'privacy_policy_text', label: 'Gizlilik politikası', type: 'textarea' },
+  { key: 'terms_text', label: 'Kullanım koşulları', type: 'textarea' },
+];
+
+export function SuperAdmin() {
+  const [me, setMe] = useState<Me | null>(null);
+  const [tenants, setTenants] = useState<SuperTenant[]>([]);
+  const [stats, setStats] = useState<{ tenants: number; contacts: number; sent: number; activeLicenses: number } | null>(null);
+  const [tab, setTab] = useState<'tenants' | 'site'>('tenants');
+  const [licenseModal, setLicenseModal] = useState<SuperTenant | null>(null);
+  const [toast, setToast] = useState('');
+  const [settings, setSettings] = useState<Record<string, string>>({});
+  const [loading, setLoading] = useState(true);
+
+  const notify = (m: string) => { setToast(m); setTimeout(() => setToast(''), 3500); };
+
+  const load = async () => {
+    try {
+      const meRes = await api.get<Me>('/auth/me');
+      if (meRes.user.role !== 'super_admin') { navigate('/login'); return; }
+      setMe(meRes);
+      const [t, s, cfg] = await Promise.all([
+        api.get<SuperTenant[]>('/super/tenants'),
+        api.get<{ tenants: number; contacts: number; sent: number; activeLicenses: number }>('/super/stats'),
+        api.get<Record<string, string>>('/super/site-settings'),
+      ]);
+      setTenants(t);
+      setStats(s);
+      setSettings(cfg);
+    } catch {
+      navigate('/login');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => { document.title = 'Süper Admin · Polimersoft'; load(); }, []);
+
+  const logout = async () => { await api.post('/auth/logout'); navigate('/login'); };
+
+  const saveSettings = async () => {
+    try {
+      await api.put('/super/site-settings', settings);
+      notify('Site ayarları kaydedildi.');
+    } catch (e) { notify((e as Error).message); }
+  };
+
+  if (loading) return <div className="flex min-h-screen items-center justify-center text-sm text-slate-500">Yükleniyor…</div>;
+
+  return (
+    <div className="min-h-screen bg-slate-950 text-slate-100">
+      {toast && <div className="fixed bottom-6 right-6 z-[80] rounded-xl bg-brand-600 px-4 py-3 text-sm font-semibold text-white shadow-lg">{toast}</div>}
+      <header className="border-b border-white/10 bg-slate-900">
+        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4">
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-500"><ShieldCheck className="h-5 w-5" /></span>
+            <div>
+              <p className="text-sm font-extrabold leading-none">Polimersoft Süper Admin</p>
+              <p className="mt-1 text-[11px] text-slate-400">{me?.user.username}</p>
+            </div>
+          </div>
+          <Button variant="ghost" size="sm" className="text-slate-300 hover:bg-white/10" onClick={logout}><LogOut className="h-4 w-4" /> Çıkış</Button>
+        </div>
+      </header>
+
+      <div className="mx-auto max-w-7xl px-4 py-6">
+        <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {[
+            { label: 'İşletme', value: stats?.tenants ?? 0, icon: Cake },
+            { label: 'Toplam kişi', value: stats?.contacts ?? 0, icon: Users },
+            { label: 'Gönderilen', value: stats?.sent ?? 0, icon: RefreshCw },
+            { label: 'Aktif lisans', value: stats?.activeLicenses ?? 0, icon: Crown },
+          ].map((s) => (
+            <div key={s.label} className="rounded-2xl border border-white/10 bg-white/5 p-4">
+              <div className="flex items-center justify-between">
+                <div><p className="text-xs text-slate-400">{s.label}</p><p className="mt-1 text-2xl font-extrabold">{s.value}</p></div>
+                <s.icon className="h-5 w-5 text-brand-400" />
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="mb-4 flex gap-1 rounded-xl bg-white/5 p-1">
+          {([['tenants', 'İşletmeler'], ['site', 'Site ayarları']] as const).map(([id, label]) => (
+            <button key={id} onClick={() => setTab(id)} className={cn('rounded-lg px-3 py-1.5 text-xs font-semibold', tab === id ? 'bg-white text-slate-900' : 'text-slate-300')}>{label}</button>
+          ))}
+        </div>
+
+        {tab === 'tenants' && (
+          <div className="overflow-hidden rounded-2xl border border-white/10">
+            <table className="w-full text-left text-sm">
+              <thead className="bg-white/5 text-xs uppercase text-slate-400">
+                <tr><th className="px-4 py-3">İşletme</th><th className="px-4 py-3">Sahip</th><th className="px-4 py-3">Kişi</th><th className="px-4 py-3">Paket</th><th className="px-4 py-3">Bitiş</th><th className="px-4 py-3"></th></tr>
+              </thead>
+              <tbody className="divide-y divide-white/5">
+                {tenants.length === 0 && <tr><td colSpan={6} className="px-4 py-8 text-center text-slate-400">Henüz işletme yok.</td></tr>}
+                {tenants.map((t) => (
+                  <tr key={t.id} className="hover:bg-white/5">
+                    <td className="px-4 py-3 font-semibold">{t.name}</td>
+                    <td className="px-4 py-3 text-slate-300">{t.owner_username || '—'}<br /><span className="text-[11px] text-slate-500">{t.owner_email}</span></td>
+                    <td className="px-4 py-3">{t.contact_count}</td>
+                    <td className="px-4 py-3">{t.plan ? <Badge tone="brand">{PLANS[t.plan as PlanId] ? t.plan : t.plan}</Badge> : <Badge>yok</Badge>}</td>
+                    <td className="px-4 py-3 text-xs text-slate-400">{t.end_date ? new Date(t.end_date).toLocaleDateString('tr-TR') : '—'}</td>
+                    <td className="px-4 py-3 text-right">
+                      <button onClick={() => setLicenseModal(t)} className="mr-2 rounded-lg bg-brand-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-brand-700">Lisans</button>
+                      <button onClick={async () => { if (confirm('İşletme tamamen silinsin mi?')) { await api.del(`/super/tenants/${t.id}`); load(); } }} className="rounded-lg p-1.5 text-rose-400 hover:bg-rose-500/10"><Trash2 className="h-4 w-4" /></button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {tab === 'site' && (
+          <Card className="p-5 text-slate-900">
+            <h2 className="mb-4 flex items-center gap-2 text-sm font-bold"><Settings className="h-4 w-4" /> Site ve vitrin ayarları</h2>
+            <div className="grid gap-3 md:grid-cols-2">
+              {SITE_KEYS.map((f) => (
+                <div key={f.key} className={f.type === 'textarea' ? 'md:col-span-2' : ''}>
+                  <Label>{f.label}</Label>
+                  {f.type === 'textarea' ? (
+                    <Textarea rows={3} value={settings[f.key] || ''} onChange={(e) => setSettings({ ...settings, [f.key]: e.target.value })} />
+                  ) : (
+                    <Input value={settings[f.key] || ''} onChange={(e) => setSettings({ ...settings, [f.key]: e.target.value })} />
+                  )}
+                </div>
+              ))}
+            </div>
+            <Button className="mt-4" onClick={saveSettings}>Kaydet</Button>
+          </Card>
+        )}
+      </div>
+
+      <LicenseModal tenant={licenseModal} onClose={() => setLicenseModal(null)} onSaved={() => { setLicenseModal(null); notify('Lisans güncellendi.'); load(); }} />
+    </div>
+  );
+}
+
+function LicenseModal({ tenant, onClose, onSaved }: { tenant: SuperTenant | null; onClose: () => void; onSaved: () => void }) {
+  const [plan, setPlan] = useState<PlanId>('yearly');
+  const [mode, setMode] = useState<'extend' | 'supersede'>('supersede');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => { if (tenant) { setPlan((tenant.plan as PlanId) || 'yearly'); } }, [tenant]);
+  if (!tenant) return null;
+
+  const submit = async () => {
+    setBusy(true);
+    try {
+      await api.post(`/super/tenants/${tenant.id}/license`, { plan, mode });
+      onSaved();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal open={!!tenant} onClose={onClose} title={`Lisans yönetimi · ${tenant.name}`}>
+      <div className="space-y-3">
+        <div><Label>Paket</Label>
+          <Select value={plan} onChange={(e) => setPlan(e.target.value as PlanId)}>
+            {PLAN_ORDER.map((p) => <option key={p} value={p}>{p} ({PLANS[p].days} gün)</option>)}
+          </Select>
+        </div>
+        <div><Label>Uygulama şekli</Label>
+          <Select value={mode} onChange={(e) => setMode(e.target.value as 'extend' | 'supersede')}>
+            <option value="extend">Mevcut bitişe ekle (uzat)</option>
+            <option value="supersede">Eski paketi geçersiz kıl, bugünden başlat</option>
+          </Select>
+        </div>
+        <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-500">Aynı anda yalnızca bir aktif lisans geçerli olur; önceki aktif lisans otomatik "superseded" olur.</p>
+        <Button full onClick={submit} disabled={busy}>{busy ? 'Kaydediliyor…' : 'Lisansı uygula'}</Button>
+      </div>
+    </Modal>
+  );
+}

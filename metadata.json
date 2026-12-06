@@ -1,6 +1,0 @@
-{
-  "name": "Doğum Günü Takipçisi",
-  "description": "Automatically send Telegram notifications when birthdays are approaching and celebratory messages on birthday.",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
-}

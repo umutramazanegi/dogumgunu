@@ -6,3 +6,10 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# SQLite database and WAL files must never be committed
+data/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite

@@ -1,14 +1,21 @@
-version: '3.8'
-
 services:
-  birthday-notifier:
+  dogumgunu:
     build: .
-    container_name: birthday-notifier
-    restart: always
+    container_name: dogumgunu
+    restart: unless-stopped
     ports:
       - "3000:3000"
     environment:
       - NODE_ENV=production
-      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN}
-      - TELEGRAM_DEFAULT_CHAT_ID=${TELEGRAM_DEFAULT_CHAT_ID}
       - PORT=3000
+      - DATA_DIR=/app/data
+      - JWT_SECRET=${JWT_SECRET:-change-me-in-production}
+      - APP_SECRET=${APP_SECRET:-change-me-in-production}
+      - SUPER_ADMIN_USER=${SUPER_ADMIN_USER:-admin}
+      - SUPER_ADMIN_PASSWORD=${SUPER_ADMIN_PASSWORD:-Admin.2587}
+    volumes:
+      - dogumgunu_data:/app/data
+
+volumes:
+  dogumgunu_data:
+    driver: local
