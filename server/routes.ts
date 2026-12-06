@@ -798,7 +798,11 @@ export function registerRoutes(app: Express): void {
     const tenantId = req.params.id;
     if (tenantId === 'platform') return fail(res, 400, 'Platform işletmesi silinemez.');
     const tx = db.transaction(() => {
-      for (const table of ['send_logs', 'coupons', 'message_templates', 'special_days', 'contacts', 'channel_settings', 'licenses', 'otp_codes', 'users']) {
+      const userIds = db.prepare('SELECT id FROM users WHERE tenant_id = ?').all(tenantId) as { id: string }[];
+      for (const u of userIds) {
+        db.prepare('DELETE FROM otp_codes WHERE user_id = ?').run(u.id);
+      }
+      for (const table of ['send_logs', 'coupons', 'message_templates', 'special_days', 'contacts', 'channel_settings', 'licenses', 'users']) {
         db.prepare(`DELETE FROM ${table} WHERE tenant_id = ?`).run(tenantId);
       }
       db.prepare('DELETE FROM tenants WHERE id = ?').run(tenantId);
