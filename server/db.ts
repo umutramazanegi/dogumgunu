@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3';
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import bcrypt from 'bcryptjs';
@@ -115,10 +116,87 @@ CREATE TABLE IF NOT EXISTS coupons (
   code TEXT NOT NULL,
   discount TEXT,
   expires_at TEXT,
+  max_uses INTEGER,
+  used_count INTEGER NOT NULL DEFAULT 0,
+  note TEXT,
   is_active INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_coupons_tenant ON coupons(tenant_id);
+
+CREATE TABLE IF NOT EXISTS coupon_redemptions (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  coupon_id TEXT NOT NULL,
+  contact_id TEXT,
+  amount REAL NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_redemptions_tenant ON coupon_redemptions(tenant_id, created_at);
+
+CREATE TABLE IF NOT EXISTS reviews (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  contact_id TEXT NOT NULL,
+  channel TEXT NOT NULL DEFAULT 'whatsapp',
+  token TEXT NOT NULL UNIQUE,
+  sent_at TEXT,
+  clicked_at TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_reviews_tenant ON reviews(tenant_id);
+
+CREATE TABLE IF NOT EXISTS nps_responses (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  contact_id TEXT NOT NULL,
+  token TEXT NOT NULL UNIQUE,
+  score INTEGER,
+  comment TEXT,
+  sent_at TEXT,
+  answered_at TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_nps_tenant ON nps_responses(tenant_id);
+
+CREATE TABLE IF NOT EXISTS appointments (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  contact_id TEXT NOT NULL,
+  title TEXT,
+  starts_at TEXT NOT NULL,
+  note TEXT,
+  status TEXT NOT NULL DEFAULT 'scheduled',
+  reminder_sent INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_appointments_tenant ON appointments(tenant_id, starts_at);
+
+CREATE TABLE IF NOT EXISTS campaigns (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  channel TEXT NOT NULL,
+  segment TEXT,
+  message TEXT,
+  target_count INTEGER NOT NULL DEFAULT 0,
+  sent_count INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_campaigns_tenant ON campaigns(tenant_id);
+
+CREATE TABLE IF NOT EXISTS referrals (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  referrer_contact_id TEXT NOT NULL,
+  referred_contact_id TEXT,
+  code TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  reward TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_referrals_tenant ON referrals(tenant_id);
 
 CREATE TABLE IF NOT EXISTS send_logs (
   id TEXT PRIMARY KEY,
@@ -280,6 +358,23 @@ function migrate(): void {
   ensureColumn('users', 'email_verified', 'email_verified INTEGER NOT NULL DEFAULT 0');
   ensureColumn('channel_settings', 'reminder_days', 'reminder_days INTEGER NOT NULL DEFAULT 3');
   ensureColumn('tenants', 'extra_contacts', 'extra_contacts INTEGER NOT NULL DEFAULT 0');
+  // Growth modules
+  ensureColumn('contacts', 'points', 'points INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('contacts', 'last_visit_at', 'last_visit_at TEXT');
+  ensureColumn('contacts', 'referral_code', 'referral_code TEXT');
+  ensureColumn('tenants', 'avg_basket', 'avg_basket REAL NOT NULL DEFAULT 0');
+  ensureColumn('tenants', 'google_review_url', 'google_review_url TEXT');
+  ensureColumn('tenants', 'referral_reward', 'referral_reward TEXT');
+  ensureColumn('tenants', 'nps_enabled', 'nps_enabled INTEGER NOT NULL DEFAULT 1');
+  ensureColumn('campaigns', 'template_id', 'template_id TEXT');
+  // Backfill referral codes for existing contacts.
+  const missing = database
+    .prepare("SELECT id FROM contacts WHERE referral_code IS NULL OR referral_code = ''")
+    .all() as { id: string }[];
+  if (missing.length) {
+    const upd = database.prepare('UPDATE contacts SET referral_code = ? WHERE id = ?');
+    for (const row of missing) upd.run(`PS${row.id.slice(0, 6).toUpperCase()}`, row.id);
+  }
 }
 
 export function initDb(): void {
@@ -288,6 +383,104 @@ export function initDb(): void {
   migrate();
   seed();
   console.log(`[DB] SQLite ready at ${DB_FILE}`);
+}
+
+export interface LibraryTemplate {
+  name: string;
+  channel: string;
+  body: string;
+  sector: string;
+}
+
+/** Ready-to-use, revenue-oriented templates. Seeded per tenant on signup. */
+export const TEMPLATE_LIBRARY: LibraryTemplate[] = [
+  {
+    name: 'Doğum günü — kuponlu (kuaför/güzellik)',
+    channel: 'whatsapp',
+    sector: 'kuafor',
+    body:
+      'Merhaba {hitap}, doğum günün kutlu olsun! 🎉 {isletme_adi} olarak sana özel %20 indirim kuponun: {kupon_kodu} (son: {son_kullanim}). Bu hafta bekliyoruz!',
+  },
+  {
+    name: 'Doğum günü — sıcak kutlama (klinik)',
+    channel: 'whatsapp',
+    sector: 'klinik',
+    body:
+      'Sayın {ad_soyad}, doğum gününüzü en içten dileklerimizle kutlarız. Sağlıklı, huzurlu bir yıl dileriz. — {isletme_adi}',
+  },
+  {
+    name: 'Google yorum isteği',
+    channel: 'whatsapp',
+    sector: 'genel',
+    body:
+      'Merhaba {hitap}, bizi tercih ettiğiniz için teşekkürler! Deneyiminizi 10 saniyede Google’da paylaşır mısınız? {yorum_linki}',
+  },
+  {
+    name: 'Geri kazanım — sessiz müşteri',
+    channel: 'whatsapp',
+    sector: 'genel',
+    body:
+      '{hitap}, sizi özledik! Uzun süredir görüşemedik. Bir sonraki alışverişinizde geçerli %15 indirim: {kupon_kodu}. — {isletme_adi}',
+  },
+  {
+    name: 'Sadakat puanı hatırlatma',
+    channel: 'whatsapp',
+    sector: 'genel',
+    body:
+      'Merhaba {hitap}, {puan} puanınız sizi bekliyor! Puanlarınızı {isletme_adi}’de indirime çevirebilirsiniz. 🎁',
+  },
+  {
+    name: 'Arkadaşını getir',
+    channel: 'whatsapp',
+    sector: 'genel',
+    body:
+      '{hitap}, arkadaşını getir kampanyası başladı! Arkadaşın ilk alışverişinde ikiniz de avantaj kazanıyorsunuz. Davet kodun: {referans_kodu}',
+  },
+  {
+    name: 'Randevu hatırlatma (24 saat)',
+    channel: 'whatsapp',
+    sector: 'genel',
+    body:
+      'Merhaba {hitap}, yarın {randevu_saat} randevunuz var. Gelmeyecekseniz lütfen haber verin. — {isletme_adi}',
+  },
+  {
+    name: 'Memnuniyet anketi (NPS)',
+    channel: 'whatsapp',
+    sector: 'genel',
+    body:
+      '{hitap}, hizmetimizi 0-10 arasında puanlar mısınız? Görüşünüz bizim için çok değerli: {anket_linki}',
+  },
+  {
+    name: 'Evlilik yıl dönümü',
+    channel: 'whatsapp',
+    sector: 'genel',
+    body:
+      'Sevgili {hitap}, evlilik yıl dönümünüz kutlu olsun! Mutluluğunuz daim olsun. — {isletme_adi}',
+  },
+  {
+    name: 'VIP müşteriye özel davet',
+    channel: 'whatsapp',
+    sector: 'genel',
+    body:
+      'Sayın {ad_soyad}, siz bizim VIP misafirimizsiniz. Bu hafta size özel %25 indirim: {kupon_kodu}. — {isletme_adi}',
+  },
+];
+
+export function seedTenantTemplates(tenantId: string): void {
+  const db = getDatabaseSafe();
+  const insert = db.prepare(
+    'INSERT INTO message_templates (id, tenant_id, name, channel, body, is_active, created_at) VALUES (?,?,?,?,?,1,?)',
+  );
+  const count = (db.prepare('SELECT COUNT(*) AS c FROM message_templates WHERE tenant_id = ?').get(tenantId) as { c: number }).c;
+  // Respect plan template limits: only seed up to 2 for trial-sized tenants.
+  const rows = count === 0 ? TEMPLATE_LIBRARY.slice(0, 2) : [];
+  for (const t of rows) {
+    insert.run(`tpl-${crypto.randomUUID()}`, tenantId, t.name, t.channel, t.body, nowIso());
+  }
+}
+
+function getDatabaseSafe(): DB {
+  return getDb();
 }
 
 export { DB_FILE, DATA_DIR };

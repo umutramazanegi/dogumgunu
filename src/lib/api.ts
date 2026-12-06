@@ -2,7 +2,7 @@ import type { PlanFeatures } from '../shared/plans';
 
 export interface Me {
   user: { id: string; username: string; email: string | null; role: string; tenant_id: string };
-  tenant: { id: string; name: string } | null;
+  tenant: { id: string; name: string; google_review_url?: string | null; avg_basket?: number; referral_reward?: string | null } | null;
   license: { state: 'active' | 'expiring' | 'expired' | 'none'; daysLeft: number | null; license: { plan: string; end_date: string } | null };
   plan: string;
   features: PlanFeatures;

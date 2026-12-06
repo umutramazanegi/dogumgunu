@@ -20,9 +20,21 @@ export interface PlanFeatures {
   bulkImport: boolean;
   /** Extra special-day types (anniversary, membership, student...). */
   specialTypes: boolean;
-  /** Detailed delivery analytics. */
+  /** Delivery analytics and ROI report. */
   analytics: boolean;
   prioritySupport: boolean;
+  /** Google review collection. */
+  reviewBoost: boolean;
+  /** Referral / bring-a-friend programme. */
+  referral: boolean;
+  /** Loyalty points. */
+  loyalty: boolean;
+  /** Win-back campaigns for silent customers. */
+  winback: boolean;
+  /** NPS / satisfaction survey. */
+  nps: boolean;
+  /** Appointment reminders. */
+  appointments: boolean;
 }
 
 export interface PlanDef {
@@ -36,7 +48,7 @@ export interface PlanDef {
   features: PlanFeatures;
 }
 
-const BASE_OFF: PlanFeatures = {
+const ALL_OFF: PlanFeatures = {
   manualWhatsapp: false,
   autoWhatsapp: false,
   autoTelegram: false,
@@ -47,6 +59,12 @@ const BASE_OFF: PlanFeatures = {
   specialTypes: false,
   analytics: false,
   prioritySupport: false,
+  reviewBoost: false,
+  referral: false,
+  loyalty: false,
+  winback: false,
+  nps: false,
+  appointments: false,
 };
 
 export const PLANS: Record<PlanId, PlanDef> = {
@@ -56,7 +74,7 @@ export const PLANS: Record<PlanId, PlanDef> = {
     maxContacts: 5,
     maxTemplates: 2,
     popular: false,
-    features: { ...BASE_OFF, manualWhatsapp: true },
+    features: { ...ALL_OFF, manualWhatsapp: true },
   },
   monthly: {
     id: 'monthly',
@@ -64,7 +82,15 @@ export const PLANS: Record<PlanId, PlanDef> = {
     maxContacts: 50,
     maxTemplates: 10,
     popular: false,
-    features: { ...BASE_OFF, manualWhatsapp: true, autoTelegram: true, autoEmail: true },
+    features: {
+      ...ALL_OFF,
+      manualWhatsapp: true,
+      autoTelegram: true,
+      autoEmail: true,
+      appointments: true,
+      reviewBoost: true,
+      nps: true,
+    },
   },
   quarterly: {
     id: 'quarterly',
@@ -73,7 +99,7 @@ export const PLANS: Record<PlanId, PlanDef> = {
     maxTemplates: 25,
     popular: true,
     features: {
-      ...BASE_OFF,
+      ...ALL_OFF,
       manualWhatsapp: true,
       autoTelegram: true,
       autoEmail: true,
@@ -81,6 +107,11 @@ export const PLANS: Record<PlanId, PlanDef> = {
       bulkImport: true,
       specialTypes: true,
       prioritySupport: true,
+      appointments: true,
+      reviewBoost: true,
+      nps: true,
+      loyalty: true,
+      winback: true,
     },
   },
   semiannual: {
@@ -90,6 +121,7 @@ export const PLANS: Record<PlanId, PlanDef> = {
     maxTemplates: null,
     popular: false,
     features: {
+      ...ALL_OFF,
       manualWhatsapp: true,
       autoTelegram: true,
       autoEmail: true,
@@ -97,9 +129,15 @@ export const PLANS: Record<PlanId, PlanDef> = {
       bulkImport: true,
       specialTypes: true,
       prioritySupport: true,
+      appointments: true,
+      reviewBoost: true,
+      nps: true,
+      loyalty: true,
+      winback: true,
       coupon: true,
       celebrationCard: true,
       analytics: true,
+      referral: true,
     },
   },
   yearly: {
@@ -109,6 +147,7 @@ export const PLANS: Record<PlanId, PlanDef> = {
     maxTemplates: null,
     popular: false,
     features: {
+      ...ALL_OFF,
       manualWhatsapp: true,
       autoTelegram: true,
       autoEmail: true,
@@ -116,9 +155,15 @@ export const PLANS: Record<PlanId, PlanDef> = {
       bulkImport: true,
       specialTypes: true,
       prioritySupport: true,
+      appointments: true,
+      reviewBoost: true,
+      nps: true,
+      loyalty: true,
+      winback: true,
       coupon: true,
       celebrationCard: true,
       analytics: true,
+      referral: true,
     },
   },
 };

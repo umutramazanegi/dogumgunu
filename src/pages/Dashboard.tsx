@@ -22,8 +22,9 @@ import { api, type ChannelSetting, type Contact, type Coupon, type Me, type Send
 import { navigate } from '../lib/router';
 import { Badge, Button, Card, Input, Label, Modal, Select, Textarea, cn } from '../components/ui';
 import { PLANS, planDef } from '../shared/plans';
+import { GrowthPanel } from './GrowthPanel';
 
-type Tab = 'overview' | 'contacts' | 'templates' | 'channels' | 'coupons' | 'logs' | 'license';
+type Tab = 'overview' | 'contacts' | 'growth' | 'templates' | 'channels' | 'coupons' | 'logs' | 'license';
 
 const EMPTY_CONTACT = { full_name: '', birth_date: '', phone: '', email: '', telegram_chat_id: '', group_name: '', notes: '' };
 
@@ -135,6 +136,7 @@ export function Dashboard() {
   const tabs: { id: Tab; label: string }[] = [
     { id: 'overview', label: t('dash.overview') },
     { id: 'contacts', label: t('dash.contacts') },
+    { id: 'growth', label: 'Büyüme' },
     { id: 'templates', label: t('dash.templates') },
     { id: 'channels', label: t('dash.channels') },
     { id: 'coupons', label: t('dash.coupons') },
@@ -330,6 +332,8 @@ export function Dashboard() {
             </Card>
           </div>
         )}
+
+        {tab === 'growth' && <GrowthPanel me={me} contacts={contacts} notify={notify} />}
 
         {tab === 'templates' && (
           <div className="space-y-4 fade-in">

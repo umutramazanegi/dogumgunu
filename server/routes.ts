@@ -34,6 +34,16 @@ import {
 import { PLANS, planDef, PLAN_ORDER, type PlanId } from '../src/shared/plans';
 import { sendEmail, sendTelegram, sendWhatsApp, waMeLink } from './channels';
 import { runTenantCampaign } from './scheduler';
+import {
+  canUse,
+  personalise,
+  randToken,
+  roiSummary,
+  segmentContacts,
+  sendToContact,
+  type ContactLite,
+  type Segment,
+} from './growth';
 
 type Authed = Request & { session: SessionPayload };
 
@@ -321,8 +331,8 @@ export function registerRoutes(app: Express): void {
       .prepare('SELECT id, username, email, role, tenant_id, is_active, created_at FROM users WHERE id = ?')
       .get(session.userId) as Record<string, unknown> | undefined;
     if (!user) return fail(res, 401, 'Oturum geçersiz.');
-    const tenant = db.prepare('SELECT id, name FROM tenants WHERE id = ?').get(session.tenantId) as
-      | { id: string; name: string }
+    const tenant = db.prepare('SELECT id, name, google_review_url, avg_basket, referral_reward FROM tenants WHERE id = ?').get(session.tenantId) as
+      | { id: string; name: string; google_review_url: string | null; avg_basket: number; referral_reward: string | null }
       | undefined;
     const status = licenseStatus(session.tenantId);
     res.json({
@@ -728,6 +738,309 @@ export function registerRoutes(app: Express): void {
     const { session } = req as Authed;
     const result = await runTenantCampaign(session.tenantId, { ignoreTime: true });
     res.json({ success: true, ...result });
+  });
+
+  // ---------- GROWTH MODULES ----------
+
+  // Kupon performansı + kullanım (gerçek kampanya takibi)
+  app.get('/api/coupons/performance', requireAuth, (req, res) => {
+    const { session } = req as Authed;
+    const rows = db
+      .prepare(
+        `SELECT c.id, c.code, c.discount, c.expires_at, c.max_uses, c.used_count, c.is_active, c.created_at,
+                (SELECT COUNT(*) FROM coupon_redemptions r WHERE r.coupon_id = c.id) AS redemptions,
+                (SELECT COALESCE(SUM(r.amount),0) FROM coupon_redemptions r WHERE r.coupon_id = c.id) AS revenue
+         FROM coupons c WHERE c.tenant_id = ? ORDER BY c.created_at DESC`,
+      )
+      .all(session.tenantId);
+    res.json(rows);
+  });
+
+  app.post('/api/coupons/:id/redeem', requireAuth, (req, res) => {
+    const { session } = req as Authed;
+    const coupon = db
+      .prepare('SELECT * FROM coupons WHERE id = ? AND tenant_id = ?')
+      .get(req.params.id, session.tenantId) as { id: string; used_count: number; max_uses: number | null } | undefined;
+    if (!coupon) return fail(res, 404, 'Kupon bulunamadı.');
+    const amount = Number(req.body?.amount || 0);
+    const contactId = cleanString(req.body?.contact_id, 60) || null;
+    db.transaction(() => {
+      db.prepare(
+        'INSERT INTO coupon_redemptions (id, tenant_id, coupon_id, contact_id, amount, created_at) VALUES (?,?,?,?,?,?)',
+      ).run(uuid(), session.tenantId, coupon.id, contactId, Number.isFinite(amount) ? amount : 0, nowIso());
+      db.prepare('UPDATE coupons SET used_count = used_count + 1 WHERE id = ?').run(coupon.id);
+    })();
+    res.json({ success: true, coupon_revenue: roiSummary(session.tenantId).coupon_revenue });
+  });
+
+  // Google yorum toplayıcı
+  app.get('/api/reviews', requireAuth, (req, res) => {
+    const { session } = req as Authed;
+    res.json(
+      db
+        .prepare(
+          `SELECT r.*, c.full_name FROM reviews r LEFT JOIN contacts c ON c.id = r.contact_id
+           WHERE r.tenant_id = ? ORDER BY r.created_at DESC LIMIT 200`,
+        )
+        .all(session.tenantId),
+    );
+  });
+
+  app.post('/api/reviews/send', requireAuth, async (req, res) => {
+    const { session } = req as Authed;
+    if (!canUse(session.tenantId, 'reviewBoost')) {
+      return fail(res, 403, 'Google yorum modülü paketinizde kapalı.', 'FEATURE_LOCKED');
+    }
+    const tenant = db.prepare('SELECT google_review_url FROM tenants WHERE id = ?').get(session.tenantId) as
+      | { google_review_url: string | null }
+      | undefined;
+    const reviewUrl = (tenant?.google_review_url || '').trim();
+    if (!reviewUrl) return fail(res, 400, 'Önce Google yorum bağlantınızı kaydedin.', 'NO_REVIEW_URL');
+
+    const contactIds: string[] = Array.isArray(req.body?.contact_ids) ? req.body.contact_ids : [];
+    const segment: string = req.body?.segment || '';
+    let targets = db
+      .prepare(
+        'SELECT id, tenant_id, full_name, birth_date, phone, email, telegram_chat_id, points, last_visit_at, referral_code FROM contacts WHERE tenant_id = ?',
+      )
+      .all(session.tenantId) as ContactLite[];
+    if (contactIds.length) targets = targets.filter((c) => contactIds.includes(c.id));
+    else if (segment) targets = segmentContacts(session.tenantId, segment as Segment);
+    if (!targets.length) return fail(res, 400, 'Gönderilecek kişi bulunamadı.');
+
+    let sent = 0;
+    const details: string[] = [];
+    for (const contact of targets.slice(0, 200)) {
+      const token = randToken();
+      db.prepare(
+        'INSERT INTO reviews (id, tenant_id, contact_id, channel, token, sent_at, created_at) VALUES (?,?,?,?,?,?,?)',
+      ).run(uuid(), session.tenantId, contact.id, 'whatsapp', token, nowIso(), nowIso());
+      const url = `${req.protocol}://${req.get('host')}/r/${token}`;
+      const text = `${contact.full_name.split(' ')[0]}, bizi tercih ettiğiniz için teşekkürler! Deneyiminizi 10 saniyede Google'da paylaşır mısınız? ${url}`;
+      const r = await sendToContact(session.tenantId, contact, 'whatsapp', text, { logDetail: 'google-yorum' });
+      if (r.success) sent += 1;
+      details.push(`${contact.full_name}: ${r.detail}`);
+    }
+    res.json({ success: true, sent, details: details.slice(0, 20) });
+  });
+
+  // NPS anketi
+  app.post('/api/nps/send', requireAuth, async (req, res) => {
+    const { session } = req as Authed;
+    if (!canUse(session.tenantId, 'nps')) return fail(res, 403, 'Anket modülü paketinizde kapalı.', 'FEATURE_LOCKED');
+    const segment = (req.body?.segment || 'all') as Segment;
+    const targets = segmentContacts(session.tenantId, segment).slice(0, 200);
+    let sent = 0;
+    for (const contact of targets) {
+      const token = randToken();
+      db.prepare(
+        'INSERT INTO nps_responses (id, tenant_id, contact_id, token, sent_at, created_at) VALUES (?,?,?,?,?,?)',
+      ).run(uuid(), session.tenantId, contact.id, token, nowIso(), nowIso());
+      const url = `${req.protocol}://${req.get('host')}/n/${token}`;
+      const text = `${contact.full_name.split(' ')[0]}, hizmetimizi 0-10 arasında puanlar mısınız? ${url}`;
+      const r = await sendToContact(session.tenantId, contact, 'whatsapp', text, { logDetail: 'nps' });
+      if (r.success) sent += 1;
+    }
+    res.json({ success: true, sent });
+  });
+
+  app.get('/api/nps', requireAuth, (req, res) => {
+    const { session } = req as Authed;
+    const rows = db
+      .prepare(
+        `SELECT n.*, c.full_name FROM nps_responses n LEFT JOIN contacts c ON c.id = n.contact_id
+         WHERE n.tenant_id = ? ORDER BY n.created_at DESC LIMIT 200`,
+      )
+      .all(session.tenantId) as Record<string, unknown>[];
+    const answered = rows.filter((r) => r.score !== null && r.score !== undefined);
+    const avg = answered.length
+      ? answered.reduce((s, r) => s + Number(r.score), 0) / answered.length
+      : null;
+    res.json({ responses: rows, avg_score: avg ? Math.round(avg * 10) / 10 : null, answered: answered.length });
+  });
+
+  // Referans programı
+  app.get('/api/referrals', requireAuth, (req, res) => {
+    const { session } = req as Authed;
+    const rows = db
+      .prepare(
+        `SELECT r.*, c.full_name AS referrer_name FROM referrals r
+         LEFT JOIN contacts c ON c.id = r.referrer_contact_id
+         WHERE r.tenant_id = ? ORDER BY r.created_at DESC LIMIT 200`,
+      )
+      .all(session.tenantId);
+    const top = db
+      .prepare(
+        `SELECT c.id, c.full_name, c.referral_code, COUNT(r.id) AS invited
+         FROM contacts c LEFT JOIN referrals r ON r.referrer_contact_id = c.id AND r.status = 'rewarded'
+         WHERE c.tenant_id = ? GROUP BY c.id ORDER BY invited DESC LIMIT 10`,
+      )
+      .all(session.tenantId);
+    res.json({ referrals: rows, top });
+  });
+
+  app.post('/api/referrals', requireAuth, (req, res) => {
+    const { session } = req as Authed;
+    if (!canUse(session.tenantId, 'referral')) return fail(res, 403, 'Referans modülü paketinizde kapalı.', 'FEATURE_LOCKED');
+    const referrerId = cleanString(req.body?.referrer_contact_id, 60);
+    const referredId = cleanString(req.body?.referred_contact_id, 60);
+    const referrer = db.prepare('SELECT id, referral_code FROM contacts WHERE id = ? AND tenant_id = ?').get(referrerId, session.tenantId) as
+      | { id: string; referral_code: string | null }
+      | undefined;
+    if (!referrer) return fail(res, 404, 'Davet eden kişi bulunamadı.');
+    db.prepare(
+      'INSERT INTO referrals (id, tenant_id, referrer_contact_id, referred_contact_id, code, status, reward, created_at) VALUES (?,?,?,?,?,?,?,?)',
+    ).run(uuid(), session.tenantId, referrerId, referredId || null, referrer.referral_code || '', 'pending', '', nowIso());
+    res.json({ success: true });
+  });
+
+  app.put('/api/referrals/:id/reward', requireAuth, (req, res) => {
+    const { session } = req as Authed;
+    db.prepare("UPDATE referrals SET status = 'rewarded', reward = ? WHERE id = ? AND tenant_id = ?")
+      .run(cleanString(req.body?.reward, 120), req.params.id, session.tenantId);
+    res.json({ success: true });
+  });
+
+  // Sadakat puanı
+  app.get('/api/loyalty', requireAuth, (req, res) => {
+    const { session } = req as Authed;
+    const rows = db
+      .prepare('SELECT id, full_name, points, referral_code, last_visit_at FROM contacts WHERE tenant_id = ? ORDER BY points DESC LIMIT 200')
+      .all(session.tenantId);
+    const total = db.prepare('SELECT COALESCE(SUM(points),0) AS s FROM contacts WHERE tenant_id = ?').get(session.tenantId) as { s: number };
+    res.json({ contacts: rows, total_points: total.s });
+  });
+
+  app.post('/api/loyalty/points', requireAuth, (req, res) => {
+    const { session } = req as Authed;
+    if (!canUse(session.tenantId, 'loyalty')) return fail(res, 403, 'Sadakat puanı modülü paketinizde kapalı.', 'FEATURE_LOCKED');
+    const contactId = cleanString(req.body?.contact_id, 60);
+    const delta = Math.round(Number(req.body?.delta || 0));
+    if (!contactId || !Number.isFinite(delta) || delta === 0) return fail(res, 400, 'Geçerli kişi ve puan girin.');
+    const contact = db.prepare('SELECT id FROM contacts WHERE id = ? AND tenant_id = ?').get(contactId, session.tenantId);
+    if (!contact) return fail(res, 404, 'Kişi bulunamadı.');
+    db.prepare('UPDATE contacts SET points = MAX(0, points + ?), last_visit_at = COALESCE(?, last_visit_at) WHERE id = ?')
+      .run(delta, delta > 0 ? nowIso() : null, contactId);
+    const row = db.prepare('SELECT points FROM contacts WHERE id = ?').get(contactId) as { points: number };
+    res.json({ success: true, points: row.points });
+  });
+
+  // Randevular
+  app.get('/api/appointments', requireAuth, (req, res) => {
+    const { session } = req as Authed;
+    res.json(
+      db
+        .prepare(
+          `SELECT a.*, c.full_name FROM appointments a LEFT JOIN contacts c ON c.id = a.contact_id
+           WHERE a.tenant_id = ? ORDER BY a.starts_at ASC LIMIT 200`,
+        )
+        .all(session.tenantId),
+    );
+  });
+
+  app.post('/api/appointments', requireAuth, (req, res) => {
+    const { session } = req as Authed;
+    if (!canUse(session.tenantId, 'appointments')) return fail(res, 403, 'Randevu modülü paketinizde kapalı.', 'FEATURE_LOCKED');
+    const contactId = cleanString(req.body?.contact_id, 60);
+    const startsAt = cleanString(req.body?.starts_at, 40);
+    if (!contactId || !startsAt) return fail(res, 400, 'Kişi ve tarih zorunludur.');
+    const contact = db.prepare('SELECT id FROM contacts WHERE id = ? AND tenant_id = ?').get(contactId, session.tenantId);
+    if (!contact) return fail(res, 404, 'Kişi bulunamadı.');
+    db.prepare(
+      'INSERT INTO appointments (id, tenant_id, contact_id, title, starts_at, note, status, reminder_sent, created_at) VALUES (?,?,?,?,?,?,?,0,?)',
+    ).run(uuid(), session.tenantId, contactId, cleanString(req.body?.title, 120), startsAt, cleanString(req.body?.note, 500), 'scheduled', nowIso());
+    res.json({ success: true });
+  });
+
+  app.put('/api/appointments/:id', requireAuth, (req, res) => {
+    const { session } = req as Authed;
+    const status = ['scheduled', 'completed', 'cancelled'].includes(req.body?.status) ? req.body.status : null;
+    if (!status) return fail(res, 400, 'Geçersiz durum.');
+    db.prepare('UPDATE appointments SET status = ? WHERE id = ? AND tenant_id = ?').run(status, req.params.id, session.tenantId);
+    res.json({ success: true });
+  });
+
+  app.delete('/api/appointments/:id', requireAuth, (req, res) => {
+    const { session } = req as Authed;
+    db.prepare('DELETE FROM appointments WHERE id = ? AND tenant_id = ?').run(req.params.id, session.tenantId);
+    res.json({ success: true });
+  });
+
+  // Kampanyalar (win-back, toplu duyuru, yorum, anket)
+  app.get('/api/campaigns', requireAuth, (req, res) => {
+    const { session } = req as Authed;
+    res.json(db.prepare('SELECT * FROM campaigns WHERE tenant_id = ? ORDER BY created_at DESC LIMIT 100').all(session.tenantId));
+  });
+
+  app.post('/api/campaigns', requireAuth, async (req, res) => {
+    const { session } = req as Authed;
+    const kind = String(req.body?.kind || 'custom');
+    const featureByKind: Record<string, 'winback' | 'referral' | 'reviewBoost' | 'nps' | null> = {
+      winback: 'winback',
+      referral: 'referral',
+      review: 'reviewBoost',
+      nps: 'nps',
+      custom: null,
+    };
+    const needed = featureByKind[kind];
+    if (needed && !canUse(session.tenantId, needed)) {
+      return fail(res, 403, 'Bu kampanya türü paketinizde kapalı.', 'FEATURE_LOCKED');
+    }
+    const channel = ['whatsapp', 'telegram', 'email'].includes(req.body?.channel) ? req.body.channel : 'whatsapp';
+    const segment = (req.body?.segment || 'all') as Segment;
+    const message = cleanString(req.body?.message, 4000);
+    if (!message) return fail(res, 400, 'Mesaj metni gerekli.');
+
+    const targets = segmentContacts(session.tenantId, segment);
+    const limit = planDef(tenantPlan(session.tenantId)).maxContacts;
+    const ids = db.prepare('INSERT INTO campaigns (id, tenant_id, name, kind, channel, segment, message, target_count, sent_count, created_at) VALUES (?,?,?,?,?,?,?,?,0,?)')
+      .run(uuid(), session.tenantId, cleanString(req.body?.name, 120) || 'Kampanya', kind, channel, segment, message, targets.length, nowIso());
+    const campaignId = (db.prepare('SELECT id FROM campaigns ORDER BY rowid DESC LIMIT 1').get() as { id: string }).id;
+
+    let sent = 0;
+    const details: { name: string; detail: string; link?: string }[] = [];
+    const batch = targets.slice(0, limit === null ? 500 : Math.min(500, limit * 2));
+    for (const contact of batch) {
+      const text = personalise(session.tenantId, message, contact);
+      const r = await sendToContact(session.tenantId, contact, channel, text, { logDetail: `kampanya:${campaignId}` });
+      if (r.success) sent += 1;
+      details.push({ name: contact.full_name, detail: r.detail, link: (r as { link?: string }).link });
+    }
+    db.prepare('UPDATE campaigns SET sent_count = ? WHERE id = ?').run(sent, campaignId);
+    res.json({ success: true, campaign_id: campaignId, targeted: targets.length, sent, details: details.slice(0, 25) });
+  });
+
+  // ROI / ciro etkisi
+  app.get('/api/roi', requireAuth, (req, res) => {
+    const { session } = req as Authed;
+    if (!canUse(session.tenantId, 'analytics')) {
+      return fail(res, 403, 'Detaylı analiz paketinizde kapalı.', 'FEATURE_LOCKED');
+    }
+    res.json(roiSummary(session.tenantId));
+  });
+
+  app.put('/api/tenant/growth-settings', requireAuth, (req, res) => {
+    const { session } = req as Authed;
+    const b = req.body || {};
+    if (b.google_review_url !== undefined) {
+      db.prepare('UPDATE tenants SET google_review_url = ? WHERE id = ?').run(cleanString(b.google_review_url, 400), session.tenantId);
+    }
+    if (b.avg_basket !== undefined) {
+      db.prepare('UPDATE tenants SET avg_basket = ? WHERE id = ?').run(Number(b.avg_basket) || 0, session.tenantId);
+    }
+    if (b.referral_reward !== undefined) {
+      db.prepare('UPDATE tenants SET referral_reward = ? WHERE id = ?').run(cleanString(b.referral_reward, 160), session.tenantId);
+    }
+    if (b.name !== undefined) {
+      db.prepare('UPDATE tenants SET name = ? WHERE id = ?').run(cleanString(b.name, 120), session.tenantId);
+    }
+    res.json({ success: true });
+  });
+
+  app.get('/api/tenant/growth-settings', requireAuth, (req, res) => {
+    const { session } = req as Authed;
+    const t = db.prepare('SELECT name, google_review_url, avg_basket, referral_reward FROM tenants WHERE id = ?').get(session.tenantId);
+    res.json(t || {});
   });
 
   // ---------- STATS / LOGS / LICENSE ----------
