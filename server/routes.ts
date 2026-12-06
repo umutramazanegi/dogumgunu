@@ -351,7 +351,12 @@ export function registerRoutes(app: Express): void {
     const limit = contactLimit(session.tenantId);
     const count = (db.prepare('SELECT COUNT(*) AS c FROM contacts WHERE tenant_id = ?').get(session.tenantId) as { c: number }).c;
     if (limit !== null && count >= limit) {
-      return fail(res, 403, `Paketinizin kişi limiti (${limit}) doldu. Daha yüksek pakete geçin.`, 'LIMIT_REACHED');
+      return fail(
+        res,
+        403,
+        `Bu paketteki kişi limitiniz (${limit}) doldu. Daha yüksek pakete geçebilir ya da aynı pakette cüzi bir ücretle ek kişi kontenjanı için info@polimersoft.com adresine yazabilirsiniz.`,
+        'LIMIT_REACHED',
+      );
     }
     const b = req.body || {};
     const name = cleanString(b.full_name, 160);
