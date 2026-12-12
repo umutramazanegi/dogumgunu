@@ -19,6 +19,8 @@ export function Login() {
   const [code, setCode] = useState('');
   const [captchaId, setCaptchaId] = useState('');
   const [captchaAnswer, setCaptchaAnswer] = useState('');
+  const [captchaToken, setCaptchaToken] = useState('');
+  const [captchaReset, setCaptchaReset] = useState(0);
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
   const [busy, setBusy] = useState(false);
@@ -27,9 +29,10 @@ export function Login() {
     document.title = 'Giriş · Polimersoft';
   }, []);
 
-  const onCaptcha = (_id: string, answer: string) => {
-    setCaptchaId(_id);
-    setCaptchaAnswer(answer);
+  const onCaptcha = (v: { id: string; answer: string; token: string }) => {
+    setCaptchaId(v.id);
+    setCaptchaAnswer(v.answer);
+    setCaptchaToken(v.token);
   };
 
   const submitForm = async (e: React.FormEvent) => {
@@ -40,12 +43,12 @@ export function Login() {
     try {
       if (mode === 'login') {
         const res = await api.post<{ role: string }>('/auth/login', {
-          username, password, captchaId, captcha: captchaAnswer,
+          username, password, captchaId, captcha: captchaAnswer, turnstileToken: captchaToken,
         });
         navigate(res.role === 'super_admin' ? '/super-admin' : '/app');
       } else {
         const res = await api.post<{ pending?: boolean; verified?: boolean; devCode?: string }>('/auth/register', {
-          username, email, password, captchaId, captcha: captchaAnswer,
+          username, email, password, captchaId, captcha: captchaAnswer, turnstileToken: captchaToken,
         });
         if (res.verified) {
           navigate('/app');
@@ -62,6 +65,7 @@ export function Login() {
       } else {
         setError(e2.message);
       }
+      setCaptchaReset((n) => n + 1);
     } finally {
       setBusy(false);
     }
@@ -168,7 +172,7 @@ export function Login() {
                     <Label>{t('login.password')}</Label>
                     <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required autoComplete={mode === 'login' ? 'current-password' : 'new-password'} placeholder="••••••••" minLength={mode === 'register' ? 8 : undefined} />
                   </div>
-                  <Captcha onChange={onCaptcha} />
+                  <Captcha onChange={onCaptcha} resetSignal={captchaReset} />
 
                   {error && <p className="rounded-lg bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">{error}</p>}
                   {info && <p className="rounded-lg bg-brand-50 px-3 py-2 text-xs font-medium text-brand-700">{info}</p>}
