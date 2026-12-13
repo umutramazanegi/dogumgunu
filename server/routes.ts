@@ -152,6 +152,23 @@ function normalizeDate(input: string): string | null {
 
 // ---------- Route registration ----------
 
+async function sendSiteContactEmail(p: { name: string; email: string; message: string }): Promise<void> {
+  const host = process.env.SMTP_HOST || 'email.polimersoft.com';
+  const user = process.env.SMTP_USER || 'info@polimersoft.com';
+  const pass = process.env.SMTP_PASS || '';
+  if (!pass) return;
+  const nodemailer = (await import('nodemailer')).default;
+  const port = Number(process.env.SMTP_PORT || 587);
+  const t = nodemailer.createTransport({ host, port, secure: port === 465, requireTLS: port === 587, auth: { user, pass } });
+  await t.sendMail({
+    from: `Polimersoft <${user}>`,
+    to: 'info@polimersoft.com',
+    replyTo: p.email,
+    subject: 'Iletisim Formu — ' + p.name,
+    text: `Ad: ${p.name}\nE-posta: ${p.email}\n\n${p.message}`,
+  });
+}
+
 export function registerRoutes(app: Express): void {
   const db = getDb();
 
@@ -185,6 +202,7 @@ export function registerRoutes(app: Express): void {
     if (!(await checkCaptcha(req))) return fail(res, 400, 'Güvenlik doğrulaması hatalı.');
     db.prepare('INSERT INTO public_messages (id, name, email, message, ip, created_at) VALUES (?,?,?,?,?,?)')
       .run(uuid(), cleanString(name, 120), cleanString(email, 160), cleanString(message, 4000), clientIp(req), nowIso());
+    sendSiteContactEmail({ name: cleanString(name, 120), email: cleanString(email, 160), message: cleanString(message, 4000) }).catch(() => {});
     res.json({ success: true });
   });
 
