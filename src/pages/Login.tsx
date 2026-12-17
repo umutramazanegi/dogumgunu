@@ -21,6 +21,8 @@ export function Login() {
   const [captchaAnswer, setCaptchaAnswer] = useState('');
   const [captchaToken, setCaptchaToken] = useState('');
   const [captchaReset, setCaptchaReset] = useState(0);
+  const [kvkk, setKvkk] = useState(false);
+  const [marketing, setMarketing] = useState(false);
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
   const [busy, setBusy] = useState(false);
@@ -47,8 +49,12 @@ export function Login() {
         });
         navigate(res.role === 'super_admin' ? '/super-admin' : '/app');
       } else {
+        if (!kvkk) {
+          setError("KVKK Aydınlatma Metni'ni okuyup onaylamanız gerekir.");
+          return;
+        }
         const res = await api.post<{ pending?: boolean; verified?: boolean; devCode?: string }>('/auth/register', {
-          username, email, password, captchaId, captcha: captchaAnswer, turnstileToken: captchaToken,
+          username, email, password, kvkk, marketing, captchaId, captcha: captchaAnswer, turnstileToken: captchaToken,
         });
         if (res.verified) {
           navigate('/app');
@@ -177,6 +183,20 @@ export function Login() {
                   {error && <p className="rounded-lg bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">{error}</p>}
                   {info && <p className="rounded-lg bg-brand-50 px-3 py-2 text-xs font-medium text-brand-700">{info}</p>}
 
+                  {mode === 'register' && (
+                    <>
+                      <label className="flex items-start gap-2 text-xs leading-relaxed text-slate-600">
+                        <input type="checkbox" checked={kvkk} onChange={(e) => setKvkk(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 accent-brand-500" />
+                        <span>
+                          <a href="/kvkk" target="_blank" rel="noreferrer" className="font-medium text-brand-600 hover:underline">KVKK Aydınlatma Metni</a>&apos;ni okudum; kişisel verilerimin hesabımın oluşturulması ve hizmetin sunulması amacıyla işlenmesine onay veriyorum.
+                        </span>
+                      </label>
+                      <label className="flex items-start gap-2 text-xs leading-relaxed text-slate-600">
+                        <input type="checkbox" checked={marketing} onChange={(e) => setMarketing(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 accent-brand-500" />
+                        <span>Ürün, kampanya ve duyurular hakkında e-posta veya SMS ile bilgilendirilmek istiyorum. Bu izni dilediğim zaman geri alabileceğimi biliyorum.</span>
+                      </label>
+                    </>
+                  )}
                   <Button type="submit" full size="lg" disabled={busy}>
                     {busy ? t('common.loading') : mode === 'login' ? t('login.btn') : t('login.registerBtn')}
                   </Button>

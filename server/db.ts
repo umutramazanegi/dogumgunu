@@ -367,6 +367,19 @@ function migrate(): void {
   ensureColumn('tenants', 'referral_reward', 'referral_reward TEXT');
   ensureColumn('tenants', 'nps_enabled', 'nps_enabled INTEGER NOT NULL DEFAULT 1');
   ensureColumn('campaigns', 'template_id', 'template_id TEXT');
+  // KVKK izin kayıtları
+  ensureColumn('users', 'consent_marketing', 'consent_marketing INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('users', 'consent_at', 'consent_at TEXT');
+  ensureColumn('users', 'consent_source', 'consent_source TEXT');
+  ensureColumn('users', 'consent_ip', 'consent_ip TEXT');
+  ensureColumn('users', 'unsubscribe_token', 'unsubscribe_token TEXT');
+  ensureColumn('users', 'unsubscribed_at', 'unsubscribed_at TEXT');
+  ensureColumn('public_messages', 'consent_marketing', 'consent_marketing INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('public_messages', 'consent_at', 'consent_at TEXT');
+  ensureColumn('public_messages', 'consent_source', 'consent_source TEXT');
+  ensureColumn('public_messages', 'consent_ip', 'consent_ip TEXT');
+  ensureColumn('public_messages', 'unsubscribe_token', 'unsubscribe_token TEXT');
+  ensureColumn('public_messages', 'unsubscribed_at', 'unsubscribed_at TEXT');
   // Backfill referral codes for existing contacts.
   const missing = database
     .prepare("SELECT id FROM contacts WHERE referral_code IS NULL OR referral_code = ''")

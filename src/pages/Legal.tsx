@@ -33,14 +33,14 @@ Polimersoft, 6698 sayılı Kişisel Verilerin Korunması Kanunu ("KVKK") kapsam�
 3. Hukuki Sebep
 Veriler, sözleşmenin ifası ve meşru menfaat hukuki sebeplerine dayanarak işlenir. Pazarlama iletileri yalnızca açık rızanız ile gönderilir.
 
-4. Aktarım
-Veriler, üzerinde çalıştığınız işletmenin hizmet aldığı sunucu altyapısında saklanır. Yurt dışına aktarım yapılması hâlinde KVKK'nın ilgili hükümlerine uyulur.
+4. Saklama Yeri ve Süresi
+Veriler, Türkiye'de bulunan hizmet aldığımız sunucu altyapısında saklanır. Hesap ve işletme verileri üyelik süresi boyunca ve hesap kapatıldıktan sonra en fazla 2 yıl, pazarlama iznine ilişkin kayıtlar izin geri alınana kadar saklanır; yasal saklama süreleri bunun dışındadır. Sürenin sonunda veriler silinir, yok edilir veya anonim hâle getirilir.
 
-5. Saklama ve Güvenlik
-Veriler hizmet ilişkisi boyunca ve yasal saklama süreleri kadar tutulur. Erişim, işletme bazında izole edilir; API anahtarları şifreli saklanır.
+5. Aktarım ve Güvenlik
+Veriler yasal yükümlülükler dışında üçüncü kişilerle paylaşılmaz ve reklam amacıyla satılmaz. Yurt dışına aktarım yapılması hâlinde KVKK'nın ilgili hükümlerine uyulur. Erişim işletme bazında izole edilir; API anahtarları şifreli saklanır, parolalar geri döndürülemez biçimde hash'lenir.
 
-6. Haklarınız
-KVKK madde 11 kapsamında bilgi talebi, düzeltme, silme ve itiraz haklarınızı info@polimersoft.com adresine yazılı olarak iletebilirsiniz.`,
+6. Haklarınız ve Başvuru
+KVKK madde 11 kapsamında bilgi talebi, düzeltme, silme, yok etme ve itiraz haklarınızı info@polimersoft.com adresine yazılı olarak iletebilirsiniz; başvurular en geç 30 gün içinde yanıtlanır.`,
   'cerez-politikasi': `Bu politika, Polimersoft hizmetlerinde kullanılan çerezleri açıklar.
 
 1. Zorunlu Çerezler
