@@ -40,7 +40,10 @@ Veriler, Türkiye'de bulunan hizmet aldığımız sunucu altyapısında saklanı
 Veriler yasal yükümlülükler dışında üçüncü kişilerle paylaşılmaz ve reklam amacıyla satılmaz. Yurt dışına aktarım yapılması hâlinde KVKK'nın ilgili hükümlerine uyulur. Erişim işletme bazında izole edilir; API anahtarları şifreli saklanır, parolalar geri döndürülemez biçimde hash'lenir.
 
 6. Haklarınız ve Başvuru
-KVKK madde 11 kapsamında bilgi talebi, düzeltme, silme, yok etme ve itiraz haklarınızı info@polimersoft.com adresine yazılı olarak iletebilirsiniz; başvurular en geç 30 gün içinde yanıtlanır.`,
+KVKK madde 11 kapsamında bilgi talebi, düzeltme, silme, yok etme ve itiraz haklarınızı info@polimersoft.com adresine yazılı olarak iletebilirsiniz; başvurular en geç 30 gün içinde yanıtlanır.
+
+7. Ön Bilgilendirme ve Abonelik Koşulları
+Paket fiyatları KDV dahildir ve Türk lirası cinsindendir. Hizmet dijitaldir; ödeme onaylandığında lisans hesabınıza elektronik olarak tanımlanır ve panel erişiminiz açılır. 6502 sayılı Kanun m.15/1-ğ ve Mesafeli Sözleşmeler Yönetmeliği uyarınca dijital hizmetin ifasına başlandığı anda cayma hakkı kullanılamaz; ifaya başlanmamışsa 14 gün içinde iade edilir. Abonelik süre sonunda otomatik yenilenmez; süre bitiminde yenileme talebiniz üzerine uzatılır.`,
   'cerez-politikasi': `Bu politika, Polimersoft hizmetlerinde kullanılan çerezleri açıklar.
 
 1. Zorunlu Çerezler

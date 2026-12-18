@@ -249,7 +249,27 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
   id TEXT PRIMARY KEY,
   applied_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS audit_logs (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT,
+  user_id TEXT,
+  action TEXT NOT NULL,
+  detail TEXT,
+  ip TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_audit_tenant ON audit_logs(tenant_id, created_at);
 `;
+
+export function writeAuditLog(tenantId: string | null, userId: string | null, action: string, detail: string, ip?: string | null): void {
+  try {
+    getDb()
+      .prepare('INSERT INTO audit_logs (id, tenant_id, user_id, action, detail, ip, created_at) VALUES (?,?,?,?,?,?,?)')
+      .run(crypto.randomUUID(), tenantId || null, userId || null, action, String(detail || '').slice(0, 800), ip || null, nowIso());
+  } catch {
+    /* log yazımı işlemi engellemez */
+  }
+}
 
 const DEFAULT_SITE_SETTINGS: Record<string, string> = {
   brand_name: 'Polimersoft',

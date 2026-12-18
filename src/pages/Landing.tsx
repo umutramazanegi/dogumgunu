@@ -485,6 +485,10 @@ export function Landing() {
               );
             })}
           </div>
+          <div className="mx-auto mt-8 max-w-3xl rounded-2xl border border-slate-200 bg-slate-50 p-4 text-center text-xs leading-relaxed text-slate-600">
+            <strong className="text-slate-900">Ön Bilgilendirme:</strong> Paket fiyatlarına KDV dahildir; fiyatlar TL cinsindendir. Hizmet dijitaldir, ödeme onaylandığında lisans hesabınıza elektronik olarak tanımlanır. 6502 sayılı Kanun m.15/1-ğ uyarınca dijital hizmetin ifasına başlandığı anda cayma hakkı kullanılamaz; ifaya başlanmamışsa 14 gün içinde iade edilir. Abonelik süre sonunda otomatik yenilenmez; talebiniz üzerine uzatılır. Ayrıntılar için{' '}
+            <a href="/kvkk" className="font-semibold text-brand-700 underline underline-offset-2">KVKK ve Ön Bilgilendirme</a> metnine bakın.
+          </div>
         </div>
       </section>
 

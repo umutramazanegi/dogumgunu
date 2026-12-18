@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import type { Express, NextFunction, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
-import { getDb, getSiteSettings, nowIso, setSiteSetting } from './db';
+import { getDb, getSiteSettings, nowIso, setSiteSetting, writeAuditLog } from './db';
 import {
   cleanString,
   clearSessionCookie,
@@ -182,6 +182,7 @@ export function registerRoutes(app: Express): void {
       const u = db.prepare('UPDATE users SET consent_marketing = 0, unsubscribed_at = ? WHERE unsubscribe_token = ?').run(now, token);
       const p = db.prepare('UPDATE public_messages SET consent_marketing = 0, unsubscribed_at = ? WHERE unsubscribe_token = ?').run(now, token);
       ok = u.changes > 0 || p.changes > 0;
+      if (ok) writeAuditLog(null, null, 'consent.unsubscribe', 'Pazarlama izni kaldırıldı', clientIp(req));
     }
     const title = ok ? 'İzniniz kaldırıldı' : 'Bağlantı geçersiz';
     const message = ok
@@ -357,6 +358,7 @@ export function registerRoutes(app: Express): void {
       | { id: string; tenant_id: string; username: string; password: string; role: SessionPayload['role']; is_active: number; email_verified: number }
       | undefined;
     if (!user || !bcrypt.compareSync(String(password || ''), user.password)) {
+      writeAuditLog(user?.tenant_id ?? null, user?.id ?? null, 'auth.login.fail', `Başarısız giriş: ${String(username || '').slice(0, 60)}`, clientIp(req));
       return fail(res, 401, 'Kullanıcı adı veya şifre hatalı.');
     }
     if (!user.is_active) return fail(res, 403, 'Hesabınız dondurulmuştur. Yönetici ile iletişime geçin.', 'ACCOUNT_DISABLED');
@@ -370,6 +372,7 @@ export function registerRoutes(app: Express): void {
 
     const payload: SessionPayload = { userId: user.id, tenantId: user.tenant_id, role: user.role };
     setSessionCookie(req, res, payload);
+    writeAuditLog(user.tenant_id, user.id, 'auth.login.ok', `Giriş: ${user.username}`, clientIp(req));
     res.json({ success: true, role: user.role });
   });
 
@@ -1258,6 +1261,7 @@ export function registerRoutes(app: Express): void {
         .run(uuid(), tenantId, plan, 'active', start.toISOString(), end.toISOString(), nowIso());
     });
     tx();
+    writeAuditLog(tenantId, null, 'license.change', `Lisans: ${plan} (${mode})`, clientIp(req));
     res.json({ success: true });
   });
 
