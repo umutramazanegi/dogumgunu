@@ -2,8 +2,21 @@ import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import type { Request, Response } from 'express';
 
-const JWT_SECRET = process.env.JWT_SECRET || 'polimersoft-dogumgunu-change-me';
-const APP_SECRET = process.env.APP_SECRET || JWT_SECRET;
+function jwtSecret(): string {
+  const value = process.env.JWT_SECRET;
+  if (!value || !value.trim()) {
+    throw new Error('JWT_SECRET ortam değişkeni tanımlı değil. Sunucuyu başlatmadan önce güçlü bir JWT_SECRET ayarlayın.');
+  }
+  return value;
+}
+
+function appSecret(): string {
+  const value = process.env.APP_SECRET || process.env.JWT_SECRET;
+  if (!value || !value.trim()) {
+    throw new Error('APP_SECRET ortam değişkeni tanımlı değil. Sunucuyu başlatmadan önce güçlü bir APP_SECRET ayarlayın.');
+  }
+  return value;
+}
 
 export const COOKIE_NAME = 'ps_session';
 
@@ -16,12 +29,13 @@ export type SessionPayload = {
 // ---------- JWT + cookie ----------
 
 export function signSession(payload: SessionPayload): string {
-  return jwt.sign(payload, JWT_SECRET, { expiresIn: '30d' });
+  return jwt.sign(payload, jwtSecret(), { expiresIn: '30d' });
 }
 
 export function verifySession(token: string): SessionPayload | null {
+  const secret = jwtSecret();
   try {
-    return jwt.verify(token, JWT_SECRET) as SessionPayload;
+    return jwt.verify(token, secret) as SessionPayload;
   } catch {
     return null;
   }
@@ -69,11 +83,13 @@ export function readSession(req: Request): SessionPayload | null {
 
 // ---------- Encryption for stored secrets ----------
 
-const KEY = crypto.createHash('sha256').update(APP_SECRET).digest();
+function secretKey(): Buffer {
+  return crypto.createHash('sha256').update(appSecret()).digest();
+}
 
 export function encryptJson(value: unknown): string {
   const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', KEY, iv);
+  const cipher = crypto.createCipheriv('aes-256-gcm', secretKey(), iv);
   const data = Buffer.concat([cipher.update(JSON.stringify(value), 'utf8'), cipher.final()]);
   const tag = cipher.getAuthTag();
   return Buffer.concat([iv, tag, data]).toString('base64');
@@ -86,7 +102,7 @@ export function decryptJson<T = Record<string, unknown>>(blob: string | null | u
     const iv = raw.subarray(0, 12);
     const tag = raw.subarray(12, 28);
     const data = raw.subarray(28);
-    const decipher = crypto.createDecipheriv('aes-256-gcm', KEY, iv);
+    const decipher = crypto.createDecipheriv('aes-256-gcm', secretKey(), iv);
     decipher.setAuthTag(tag);
     const out = Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
     return JSON.parse(out) as T;
@@ -95,9 +111,26 @@ export function decryptJson<T = Record<string, unknown>>(blob: string | null | u
   }
 }
 
+const SECRET_PREFIX = 'enc:v1:';
+
+/** Encrypts a single secret string for storage at rest. */
+export function encryptSecret(plain: string): string {
+  if (!plain) return '';
+  return SECRET_PREFIX + encryptJson(plain);
+}
+
+/** Decrypts a stored secret; legacy plaintext values are returned transparently. */
+export function decryptSecret(stored: string | null | undefined): string {
+  if (!stored) return '';
+  if (!stored.startsWith(SECRET_PREFIX)) return stored;
+  const value = decryptJson<unknown>(stored.slice(SECRET_PREFIX.length));
+  return typeof value === 'string' ? value : '';
+}
+
 /** Never send decrypted secrets to the browser; show only a masked preview. */
 export function maskSecret(value: string | undefined | null): string {
   if (!value) return '';
+  if (value.startsWith(SECRET_PREFIX)) return '••••••••';
   const s = String(value);
   if (s.length <= 4) return '••••';
   return `${s.slice(0, 2)}••••••${s.slice(-2)}`;

@@ -9,7 +9,9 @@ import {
   clientIp,
   createCaptcha,
   decryptJson,
+  decryptSecret,
   encryptJson,
+  encryptSecret,
   maskSecret,
   rateLimit,
   readSession,
@@ -96,7 +98,7 @@ function sendOtp(userId: string, email: string | null): { delivered: boolean; de
       host: site.smtp_host,
       port: site.smtp_port,
       user: site.smtp_user,
-      pass: site.smtp_pass,
+      pass: decryptSecret(site.smtp_pass),
       from: site.smtp_from,
       secure: site.smtp_secure === 'true',
     },
@@ -181,7 +183,8 @@ export function registerRoutes(app: Express): void {
       const now = nowIso();
       const u = db.prepare('UPDATE users SET consent_marketing = 0, unsubscribed_at = ? WHERE unsubscribe_token = ?').run(now, token);
       const p = db.prepare('UPDATE public_messages SET consent_marketing = 0, unsubscribed_at = ? WHERE unsubscribe_token = ?').run(now, token);
-      ok = u.changes > 0 || p.changes > 0;
+      const c = db.prepare('UPDATE contacts SET consent_marketing = 0, unsubscribed_at = ? WHERE unsubscribe_token = ?').run(now, token);
+      ok = u.changes > 0 || p.changes > 0 || c.changes > 0;
       if (ok) writeAuditLog(null, null, 'consent.unsubscribe', 'Pazarlama izni kaldırıldı', clientIp(req));
     }
     const title = ok ? 'İzniniz kaldırıldı' : 'Bağlantı geçersiz';
@@ -221,7 +224,7 @@ export function registerRoutes(app: Express): void {
     }
     const { name, email, message } = req.body || {};
     if (!(await checkCaptcha(req))) return fail(res, 400, 'Güvenlik doğrulaması hatalı.');
-    if (req.body?.kvkk !== true) return fail(res, 400, 'KVKK Aydınlatma Metni onayı gereklidir.');
+    if (req.body?.kvkk !== true) return fail(res, 400, 'KVKK Aydınlatma Metni\'ni okuduğunuzu bildirmeniz gereklidir.');
     const marketing = req.body?.marketing === true;
     db.prepare('INSERT INTO public_messages (id, name, email, message, ip, created_at, consent_marketing, consent_at, consent_source, consent_ip, unsubscribe_token) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
       .run(uuid(), cleanString(name, 120), cleanString(email, 160), cleanString(message, 4000), clientIp(req), nowIso(), marketing ? 1 : 0, nowIso(), 'website_contact_form', clientIp(req), crypto.randomBytes(16).toString('hex'));
@@ -255,7 +258,7 @@ export function registerRoutes(app: Express): void {
     if (uname.length < 3) return fail(res, 400, 'Kullanıcı adı en az 3 karakter olmalıdır.');
     if (!password || String(password).length < 8) return fail(res, 400, 'Şifre en az 8 karakter olmalıdır.');
     if (!mail || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(mail)) return fail(res, 400, 'Geçerli bir e-posta girin.');
-    if (req.body?.kvkk !== true) return fail(res, 400, 'KVKK Aydınlatma Metni onayı gereklidir.');
+    if (req.body?.kvkk !== true) return fail(res, 400, 'KVKK Aydınlatma Metni\'ni okuduğunuzu bildirmeniz gereklidir.');
     const marketing = req.body?.marketing === true;
 
     const exists = db.prepare('SELECT 1 FROM users WHERE username = ?').get(uname);
@@ -431,12 +434,15 @@ export function registerRoutes(app: Express): void {
     if (!name) return fail(res, 400, 'Ad soyad zorunludur.');
     const birth = b.birth_date ? normalizeDate(String(b.birth_date)) : null;
     const id = uuid();
+    const marketingConsent = b.consent_marketing === true || b.consent_marketing === 1 || b.consent_marketing === 'true';
     db.prepare(
-      'INSERT INTO contacts (id, tenant_id, full_name, birth_date, phone, email, telegram_chat_id, group_name, special_type, notes, is_vip, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+      'INSERT INTO contacts (id, tenant_id, full_name, birth_date, phone, email, telegram_chat_id, group_name, special_type, notes, is_vip, consent_marketing, consent_at, consent_source, unsubscribe_token, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
     ).run(
       id, session.tenantId, name, birth, cleanString(b.phone, 40), cleanString(b.email, 160),
       cleanString(b.telegram_chat_id, 60), cleanString(b.group_name, 80),
-      b.special_type || 'birthday', cleanString(b.notes, 2000), b.is_vip ? 1 : 0, nowIso(),
+      b.special_type || 'birthday', cleanString(b.notes, 2000), b.is_vip ? 1 : 0,
+      marketingConsent ? 1 : 0, marketingConsent ? nowIso() : null, marketingConsent ? 'panel_contact_form' : null,
+      crypto.randomBytes(16).toString('hex'), nowIso(),
     );
     res.json({ success: true, id });
   });
@@ -444,15 +450,26 @@ export function registerRoutes(app: Express): void {
   app.put('/api/contacts/:id', requireAuth, (req, res) => {
     const { session } = req as Authed;
     const b = req.body || {};
-    const existing = db.prepare('SELECT id FROM contacts WHERE id = ? AND tenant_id = ?').get(req.params.id, session.tenantId);
+    const existing = db.prepare('SELECT id, unsubscribe_token, consent_marketing, consent_at, consent_source, unsubscribed_at FROM contacts WHERE id = ? AND tenant_id = ?').get(req.params.id, session.tenantId) as
+      | { id: string; unsubscribe_token: string | null; consent_marketing: number; consent_at: string | null; consent_source: string | null; unsubscribed_at: string | null }
+      | undefined;
     if (!existing) return fail(res, 404, 'Kişi bulunamadı.');
     const birth = b.birth_date ? normalizeDate(String(b.birth_date)) : null;
+    const hasConsentField = b.consent_marketing !== undefined;
+    const marketingConsent = b.consent_marketing === true || b.consent_marketing === 1 || b.consent_marketing === 'true';
+    const nextConsent = hasConsentField ? (marketingConsent ? 1 : 0) : existing.consent_marketing;
+    const nextConsentAt = hasConsentField && marketingConsent ? nowIso() : existing.consent_at;
+    const nextConsentSource = hasConsentField && marketingConsent ? 'panel_contact_form' : existing.consent_source;
+    const nextUnsubscribedAt = hasConsentField && marketingConsent ? null : existing.unsubscribed_at;
     db.prepare(
-      `UPDATE contacts SET full_name=?, birth_date=?, phone=?, email=?, telegram_chat_id=?, group_name=?, special_type=?, notes=?, is_vip=? WHERE id=? AND tenant_id=?`,
+      `UPDATE contacts SET full_name=?, birth_date=?, phone=?, email=?, telegram_chat_id=?, group_name=?, special_type=?, notes=?, is_vip=?, consent_marketing=?, consent_at=?, consent_source=?, unsubscribe_token=?, unsubscribed_at=? WHERE id=? AND tenant_id=?`,
     ).run(
       cleanString(b.full_name, 160), birth, cleanString(b.phone, 40), cleanString(b.email, 160),
       cleanString(b.telegram_chat_id, 60), cleanString(b.group_name, 80), b.special_type || 'birthday',
-      cleanString(b.notes, 2000), b.is_vip ? 1 : 0, req.params.id, session.tenantId,
+      cleanString(b.notes, 2000), b.is_vip ? 1 : 0,
+      nextConsent, nextConsentAt, nextConsentSource,
+      existing.unsubscribe_token || crypto.randomBytes(16).toString('hex'), nextUnsubscribedAt,
+      req.params.id, session.tenantId,
     );
     res.json({ success: true });
   });
@@ -496,7 +513,7 @@ export function registerRoutes(app: Express): void {
     let imported = 0;
     let skipped = 0;
     const insert = db.prepare(
-      'INSERT INTO contacts (id, tenant_id, full_name, birth_date, phone, email, group_name, special_type, created_at) VALUES (?,?,?,?,?,?,?,?,?)',
+      'INSERT INTO contacts (id, tenant_id, full_name, birth_date, phone, email, group_name, special_type, consent_marketing, unsubscribe_token, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
     );
     const tx = db.transaction(() => {
       for (const row of rows.slice(1)) {
@@ -504,7 +521,7 @@ export function registerRoutes(app: Express): void {
         const name = (row[0] || '').trim();
         if (!name) { skipped++; continue; }
         const birth = normalizeDate(row[1] || '');
-        insert.run(uuid(), session.tenantId, name.slice(0, 160), birth, (row[2] || '').slice(0, 40), (row[3] || '').slice(0, 160), (row[4] || '').slice(0, 80), 'birthday', nowIso());
+        insert.run(uuid(), session.tenantId, name.slice(0, 160), birth, (row[2] || '').slice(0, 40), (row[3] || '').slice(0, 160), (row[4] || '').slice(0, 80), 'birthday', 0, crypto.randomBytes(16).toString('hex'), nowIso());
         count++; imported++;
       }
     });
@@ -689,7 +706,7 @@ export function registerRoutes(app: Express): void {
           host: (cfg.host as string) || site.smtp_host,
           port: (cfg.port as string) || site.smtp_port,
           user: (cfg.user as string) || site.smtp_user,
-          pass: (cfg.pass as string) || site.smtp_pass,
+          pass: (cfg.pass as string) || decryptSecret(site.smtp_pass),
           from: (cfg.from as string) || site.smtp_from,
           secure: String(cfg.secure ?? site.smtp_secure) === 'true',
         },
@@ -782,7 +799,7 @@ export function registerRoutes(app: Express): void {
     }
     if (channel === 'email') {
       const result = await sendEmail(
-        { host: site.smtp_host, port: site.smtp_port, user: site.smtp_user, pass: site.smtp_pass, from: site.smtp_from, secure: site.smtp_secure === 'true' },
+        { host: site.smtp_host, port: site.smtp_port, user: site.smtp_user, pass: decryptSecret(site.smtp_pass), from: site.smtp_from, secure: site.smtp_secure === 'true' },
         contact.email || '', 'Özel gün kutlaması', text,
       );
       return res.json(result);
@@ -857,7 +874,7 @@ export function registerRoutes(app: Express): void {
     const segment: string = req.body?.segment || '';
     let targets = db
       .prepare(
-        'SELECT id, tenant_id, full_name, birth_date, phone, email, telegram_chat_id, points, last_visit_at, referral_code FROM contacts WHERE tenant_id = ?',
+        'SELECT id, tenant_id, full_name, birth_date, phone, email, telegram_chat_id, points, last_visit_at, referral_code, consent_marketing, unsubscribe_token, unsubscribed_at FROM contacts WHERE tenant_id = ?',
       )
       .all(session.tenantId) as ContactLite[];
     if (contactIds.length) targets = targets.filter((c) => contactIds.includes(c.id));
@@ -1047,7 +1064,9 @@ export function registerRoutes(app: Express): void {
     const message = cleanString(req.body?.message, 4000);
     if (!message) return fail(res, 400, 'Mesaj metni gerekli.');
 
-    const targets = segmentContacts(session.tenantId, segment);
+    const targets = segmentContacts(session.tenantId, segment).filter(
+      (c) => Number(c.consent_marketing) === 1 && !c.unsubscribed_at,
+    );
     const limit = planDef(tenantPlan(session.tenantId)).maxContacts;
     const ids = db.prepare('INSERT INTO campaigns (id, tenant_id, name, kind, channel, segment, message, target_count, sent_count, created_at) VALUES (?,?,?,?,?,?,?,?,0,?)')
       .run(uuid(), session.tenantId, cleanString(req.body?.name, 120) || 'Kampanya', kind, channel, segment, message, targets.length, nowIso());
@@ -1057,7 +1076,7 @@ export function registerRoutes(app: Express): void {
     const details: { name: string; detail: string; link?: string }[] = [];
     const batch = targets.slice(0, limit === null ? 500 : Math.min(500, limit * 2));
     for (const contact of batch) {
-      const text = personalise(session.tenantId, message, contact);
+      const text = personalise(session.tenantId, message, contact); // consent + unsubscribe footer appended in sendToContact
       const r = await sendToContact(session.tenantId, contact, channel, text, { logDetail: `kampanya:${campaignId}` });
       if (r.success) sent += 1;
       details.push({ name: contact.full_name, detail: r.detail, link: (r as { link?: string }).link });
@@ -1289,7 +1308,8 @@ export function registerRoutes(app: Express): void {
   });
 
   app.get('/api/super/site-settings', requireSuper, (_req, res) => {
-    res.json(getSiteSettings());
+    const settings = getSiteSettings();
+    res.json({ ...settings, smtp_pass: maskSecret(decryptSecret(settings.smtp_pass)) });
   });
 
   app.put('/api/super/site-settings', requireSuper, (req, res) => {
@@ -1300,7 +1320,14 @@ export function registerRoutes(app: Express): void {
     ];
     const body = req.body || {};
     for (const key of allowed) {
-      if (typeof body[key] === 'string') setSiteSetting(key, body[key]);
+      const value = body[key];
+      if (typeof value !== 'string') continue;
+      if (key === 'smtp_pass') {
+        if (!value.trim() || value.includes('••••')) continue;
+        setSiteSetting(key, encryptSecret(value));
+        continue;
+      }
+      setSiteSetting(key, value);
     }
     res.json({ success: true });
   });

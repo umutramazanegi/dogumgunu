@@ -607,6 +607,9 @@ export function Landing() {
               <a className="hover:text-brand-600" href="/kullanim-kosullari">Koşullar</a>
             </div>
           </div>
+          <p className="mt-4 text-center text-[11px] leading-relaxed text-slate-500">
+            Polimersoft · Gaziosmanpaşa, İstanbul · +90 543 507 33 42 · info@polimersoft.com
+          </p>
         </div>
       </footer>
 

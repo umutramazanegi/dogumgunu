@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import { getDb, nowIso, getSiteSettings } from './db';
-import { decryptJson } from './security';
+import { decryptJson, decryptSecret } from './security';
 import { fillTemplate, featureEnabled, getActiveLicense, istanbulNow } from './domain';
 import { planDef } from '../src/shared/plans';
 import { sendEmail, sendTelegram, sendWhatsApp, normalizePhone } from './channels';
@@ -19,7 +19,18 @@ export type ContactLite = {
   points: number;
   last_visit_at: string | null;
   referral_code: string | null;
+  consent_marketing?: number;
+  unsubscribe_token?: string | null;
+  unsubscribed_at?: string | null;
 };
+
+export const SENDER_CONTACT = 'Polimersoft · Gaziosmanpaşa, İstanbul · info@polimersoft.com';
+
+export function unsubscribeUrlFor(contact: { unsubscribe_token?: string | null }): string {
+  if (!contact.unsubscribe_token) return '';
+  const base = (process.env.PUBLIC_URL || process.env.APP_URL || '').replace(/\/$/, '');
+  return base ? `${base}/api/unsubscribe?token=${contact.unsubscribe_token}` : '';
+}
 
 type ChannelRow = {
   channel: 'whatsapp' | 'telegram' | 'email';
@@ -41,34 +52,40 @@ export async function sendToContact(
     .prepare('SELECT channel, provider, config, is_enabled FROM channel_settings WHERE tenant_id = ? AND channel = ?')
     .get(tenantId, channel) as ChannelRow | undefined;
   const cfg = decryptJson<Record<string, unknown>>(row?.config);
+  const unsubscribeUrl = unsubscribeUrlFor(contact);
+  const optOutText = unsubscribeUrl
+    ? `Çıkmak için: ${unsubscribeUrl}`
+    : 'Çıkmak için: info@polimersoft.com';
+  const textWithFooter = `${text}\n\n— ${SENDER_CONTACT}\n${optOutText}`;
 
   let result: { success: boolean; detail: string; mode?: string };
   if (channel === 'email') {
+    const footerHtml = `<hr style="border:none;border-top:1px solid #e2e8f0;margin:20px 0 10px"><p style="font-size:12px;color:#64748b;line-height:1.5">${SENDER_CONTACT}<br>${unsubscribeUrl ? `<a href="${unsubscribeUrl}">Pazarlama e-postalarından çıkın</a>` : 'Çıkmak için info@polimersoft.com adresine yazın.'}</p>`;
     result = await sendEmail(
       {
         host: (cfg.host as string) || site.smtp_host,
         port: (cfg.port as string) || site.smtp_port,
         user: (cfg.user as string) || site.smtp_user,
-        pass: (cfg.pass as string) || site.smtp_pass,
+        pass: (cfg.pass as string) || decryptSecret(site.smtp_pass),
         from: (cfg.from as string) || site.smtp_from,
         secure: String(cfg.secure ?? site.smtp_secure) === 'true',
       },
       contact.email || '',
       'Polimersoft',
-      text,
-      `<div style="font-family:system-ui,sans-serif;line-height:1.6">${text.replace(/\n/g, '<br/>')}</div>`,
+      textWithFooter,
+      `<div style="font-family:system-ui,sans-serif;line-height:1.6">${text.replace(/\n/g, '<br/>')}${footerHtml}</div>`,
     );
     result.mode = 'email';
   } else if (channel === 'telegram') {
-    result = await sendTelegram(cfg as never, contact.telegram_chat_id, text);
+    result = await sendTelegram(cfg as never, contact.telegram_chat_id, textWithFooter);
     result.mode = 'telegram';
   } else {
     const hasApi = Boolean(cfg.accessToken || cfg.apiKey || cfg.webhookUrl);
     if (hasApi && normalizePhone(contact.phone)) {
-      result = await sendWhatsApp(cfg as never, contact.phone || '', text);
+      result = await sendWhatsApp(cfg as never, contact.phone || '', textWithFooter);
       result.mode = 'api';
     } else if (contact.phone) {
-      const link = `https://wa.me/${normalizePhone(contact.phone)}?text=${encodeURIComponent(text)}`;
+      const link = `https://wa.me/${normalizePhone(contact.phone)}?text=${encodeURIComponent(textWithFooter)}`;
       result = { success: true, detail: 'Tek tık linki hazır', mode: 'link' };
       (result as { link?: string }).link = link;
     } else {
@@ -99,7 +116,7 @@ export function segmentContacts(tenantId: string, segment: Segment): ContactLite
   const db = getDb();
   const all = db
     .prepare(
-      'SELECT id, tenant_id, full_name, birth_date, phone, email, telegram_chat_id, points, last_visit_at, referral_code FROM contacts WHERE tenant_id = ?',
+      'SELECT id, tenant_id, full_name, birth_date, phone, email, telegram_chat_id, points, last_visit_at, referral_code, consent_marketing, unsubscribe_token, unsubscribed_at FROM contacts WHERE tenant_id = ?',
     )
     .all(tenantId) as ContactLite[];
   const { month } = istanbulNow();

@@ -50,7 +50,7 @@ export function Login() {
         navigate(res.role === 'super_admin' ? '/super-admin' : '/app');
       } else {
         if (!kvkk) {
-          setError("KVKK Aydınlatma Metni'ni okuyup onaylamanız gerekir.");
+          setError("KVKK Aydınlatma Metni'ni okuduğunuzu işaretlemeniz gerekir.");
           return;
         }
         const res = await api.post<{ pending?: boolean; verified?: boolean; devCode?: string }>('/auth/register', {
@@ -188,7 +188,7 @@ export function Login() {
                       <label className="flex items-start gap-2 text-xs leading-relaxed text-slate-600">
                         <input type="checkbox" checked={kvkk} onChange={(e) => setKvkk(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 accent-brand-500" />
                         <span>
-                          <a href="/kvkk" target="_blank" rel="noreferrer" className="font-medium text-brand-600 hover:underline">KVKK Aydınlatma Metni</a>&apos;ni okudum; kişisel verilerimin hesabımın oluşturulması ve hizmetin sunulması amacıyla işlenmesine onay veriyorum.
+                          <a href="/kvkk" target="_blank" rel="noreferrer" className="font-medium text-brand-600 hover:underline">KVKK Aydınlatma Metni</a>&apos;ni okudum, aydınlatıldım.
                         </span>
                       </label>
                       <label className="flex items-start gap-2 text-xs leading-relaxed text-slate-600">

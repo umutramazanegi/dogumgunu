@@ -26,7 +26,7 @@ import { GrowthPanel } from './GrowthPanel';
 
 type Tab = 'overview' | 'contacts' | 'growth' | 'templates' | 'channels' | 'coupons' | 'logs' | 'license';
 
-const EMPTY_CONTACT = { full_name: '', birth_date: '', phone: '', email: '', telegram_chat_id: '', group_name: '', notes: '' };
+const EMPTY_CONTACT = { full_name: '', birth_date: '', phone: '', email: '', telegram_chat_id: '', group_name: '', notes: '', consent_marketing: false };
 
 export function Dashboard() {
   const { t } = useI18n();
@@ -545,6 +545,12 @@ function AddContactModal({ open, onClose, onSaved, onError, maxHint }: { open: b
           <div><Label>Grup</Label><Input value={form.group_name} onChange={(e) => setForm({ ...form, group_name: e.target.value })} /></div>
         </div>
         <div><Label>Not</Label><Textarea rows={2} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></div>
+        <label className="flex items-start gap-2 text-xs leading-relaxed text-slate-600">
+          <input type="checkbox" checked={form.consent_marketing} onChange={(e) => setForm({ ...form, consent_marketing: e.target.checked })} className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 accent-brand-500" />
+          <span>
+            <a href="/kvkk" target="_blank" rel="noreferrer" className="font-medium text-brand-600 hover:underline">KVKK Aydınlatma Metni</a>&apos;ni okudum, aydınlatıldım; kampanya ve kutlama iletileri için pazarlama izni veriyorum.
+          </span>
+        </label>
         {maxHint !== null && <p className="text-[11px] text-slate-400">Paket limiti: {maxHint} kişi</p>}
         <Button type="submit" full disabled={busy}>{busy ? 'Kaydediliyor…' : 'Kaydet'}</Button>
       </form>

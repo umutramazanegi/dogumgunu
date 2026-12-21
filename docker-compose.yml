@@ -9,10 +9,10 @@ services:
       - NODE_ENV=production
       - PORT=3000
       - DATA_DIR=/app/data
-      - JWT_SECRET=${JWT_SECRET:-change-me-in-production}
-      - APP_SECRET=${APP_SECRET:-change-me-in-production}
+      - JWT_SECRET=${JWT_SECRET:?JWT_SECRET is required}
+      - APP_SECRET=${APP_SECRET:?APP_SECRET is required}
       - SUPER_ADMIN_USER=${SUPER_ADMIN_USER:-admin}
-      - SUPER_ADMIN_PASSWORD=${SUPER_ADMIN_PASSWORD:-Admin.2587}
+      - SUPER_ADMIN_PASSWORD=${SUPER_ADMIN_PASSWORD:-}
     volumes:
       - dogumgunu_data:/app/data
 

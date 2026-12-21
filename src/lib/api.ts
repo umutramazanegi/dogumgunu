@@ -20,6 +20,8 @@ export interface Contact {
   special_type: string | null;
   notes: string | null;
   is_vip: number;
+  consent_marketing?: number;
+  unsubscribed_at?: string | null;
   created_at: string;
 }
 

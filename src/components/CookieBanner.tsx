@@ -8,7 +8,7 @@ export function CookieBanner() {
   const { t } = useI18n();
   const [visible, setVisible] = useState(() => !localStorage.getItem(KEY));
   const [showSettings, setShowSettings] = useState(false);
-  const [analytics, setAnalytics] = useState(true);
+  const [analytics, setAnalytics] = useState(false);
 
   const decide = (value: 'all' | 'essential' | 'custom') => {
     const consent = value === 'custom' ? { essential: true, analytics } : { essential: true, analytics: value === 'all' };

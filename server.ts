@@ -31,6 +31,10 @@ async function start() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), 'dist');
+    app.use((req, res, next) => {
+      if (/\.map$/i.test(req.path)) return res.status(404).end();
+      next();
+    });
     app.use(express.static(distPath, { maxAge: '1h', index: false }));
     app.get('*', (_req, res) => res.sendFile(path.join(distPath, 'index.html')));
   }

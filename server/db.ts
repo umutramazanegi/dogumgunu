@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import bcrypt from 'bcryptjs';
+import { decryptSecret, encryptSecret } from './security';
 
 export type DB = Database.Database;
 
@@ -69,6 +70,11 @@ CREATE TABLE IF NOT EXISTS contacts (
   notes TEXT,
   is_vip INTEGER NOT NULL DEFAULT 0,
   last_notified_year INTEGER,
+  consent_marketing INTEGER NOT NULL DEFAULT 0,
+  consent_at TEXT,
+  consent_source TEXT,
+  unsubscribe_token TEXT,
+  unsubscribed_at TEXT,
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_contacts_tenant ON contacts(tenant_id);
@@ -327,7 +333,12 @@ function seed(): void {
 
   // Platform tenant + super admin.
   const superUsername = process.env.SUPER_ADMIN_USER || 'admin';
-  const superPassword = process.env.SUPER_ADMIN_PASSWORD || 'Admin.2587';
+  let superPassword = (process.env.SUPER_ADMIN_PASSWORD || '').trim();
+  let generated = false;
+  if (!superPassword) {
+    superPassword = crypto.randomBytes(18).toString('base64url');
+    generated = true;
+  }
   const existing = database
     .prepare('SELECT id FROM users WHERE role = ? LIMIT 1')
     .get('super_admin') as { id: string } | undefined;
@@ -355,7 +366,11 @@ function seed(): void {
       )
       .run('lic-platform', platformTenantId, 'yearly', 'active', start.toISOString(), end.toISOString(), nowIso());
 
-    console.log(`[DB] Super admin created: ${superUsername} / ${superPassword}`);
+    if (generated) {
+      console.warn(`[DB] SUPER_ADMIN_PASSWORD is not set. Generated one-time super admin password for "${superUsername}": ${superPassword}`);
+    } else {
+      console.log(`[DB] Super admin created: ${superUsername}`);
+    }
   }
 
   database
@@ -400,6 +415,12 @@ function migrate(): void {
   ensureColumn('public_messages', 'consent_ip', 'consent_ip TEXT');
   ensureColumn('public_messages', 'unsubscribe_token', 'unsubscribe_token TEXT');
   ensureColumn('public_messages', 'unsubscribed_at', 'unsubscribed_at TEXT');
+  // KVKK izin ve çıkış kayıtları (kişi/müşteri kayıtları)
+  ensureColumn('contacts', 'consent_marketing', 'consent_marketing INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('contacts', 'consent_at', 'consent_at TEXT');
+  ensureColumn('contacts', 'consent_source', 'consent_source TEXT');
+  ensureColumn('contacts', 'unsubscribe_token', 'unsubscribe_token TEXT');
+  ensureColumn('contacts', 'unsubscribed_at', 'unsubscribed_at TEXT');
   // Backfill referral codes for existing contacts.
   const missing = database
     .prepare("SELECT id FROM contacts WHERE referral_code IS NULL OR referral_code = ''")
@@ -407,6 +428,22 @@ function migrate(): void {
   if (missing.length) {
     const upd = database.prepare('UPDATE contacts SET referral_code = ? WHERE id = ?');
     for (const row of missing) upd.run(`PS${row.id.slice(0, 6).toUpperCase()}`, row.id);
+  }
+  // Backfill unsubscribe tokens so every contact has a working opt-out link.
+  const noToken = database
+    .prepare("SELECT id FROM contacts WHERE unsubscribe_token IS NULL OR unsubscribe_token = ''")
+    .all() as { id: string }[];
+  if (noToken.length) {
+    const upd = database.prepare('UPDATE contacts SET unsubscribe_token = ? WHERE id = ?');
+    for (const row of noToken) upd.run(crypto.randomBytes(16).toString('hex'), row.id);
+  }
+  // Encrypt any legacy plaintext SMTP password already stored in site_settings.
+  const smtpPass = database.prepare("SELECT value FROM site_settings WHERE key = 'smtp_pass'").get() as
+    | { value: string | null }
+    | undefined;
+  if (smtpPass?.value && !smtpPass.value.startsWith('enc:v1:')) {
+    setSiteSetting('smtp_pass', encryptSecret(decryptSecret(smtpPass.value)));
+    console.log('[DB] migrated site_settings.smtp_pass to encrypted storage');
   }
 }
 

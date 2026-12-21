@@ -37,7 +37,7 @@ Veriler, sözleşmenin ifası ve meşru menfaat hukuki sebeplerine dayanarak iş
 Veriler, Türkiye'de bulunan hizmet aldığımız sunucu altyapısında saklanır. Hesap ve işletme verileri üyelik süresi boyunca ve hesap kapatıldıktan sonra en fazla 2 yıl, pazarlama iznine ilişkin kayıtlar izin geri alınana kadar saklanır; yasal saklama süreleri bunun dışındadır. Sürenin sonunda veriler silinir, yok edilir veya anonim hâle getirilir.
 
 5. Aktarım ve Güvenlik
-Veriler yasal yükümlülükler dışında üçüncü kişilerle paylaşılmaz ve reklam amacıyla satılmaz. Yurt dışına aktarım yapılması hâlinde KVKK'nın ilgili hükümlerine uyulur. Erişim işletme bazında izole edilir; API anahtarları şifreli saklanır, parolalar geri döndürülemez biçimde hash'lenir.
+Veriler yasal yükümlülükler dışında üçüncü kişilerle paylaşılmaz ve reklam amacıyla satılmaz. Yurt dışına aktarım yapılması hâlinde KVKK'nın ilgili hükümlerine uyulur. Erişim işletme bazında izole edilir; API anahtarları şifreli saklanır, parolalar geri döndürülemez biçimde hash'lenir. Sitemizde kullanılan Cloudflare Turnstile (CAPTCHA) ve WhatsApp gibi üçüncü taraf hizmetler, hizmetin çalışması için teknik verileri (IP adresi, tarayıcı bilgileri ve çerezler gibi) yurt dışındaki sağlayıcılara aktarabilir; bu aktarımlar KVKK'nın yurt dışına aktarım ve güvenlik önlemlerine ilişkin hükümlerine uygun olarak yapılır ve gerekli idari/teknik tedbirler uygulanır.
 
 6. Haklarınız ve Başvuru
 KVKK madde 11 kapsamında bilgi talebi, düzeltme, silme, yok etme ve itiraz haklarınızı info@polimersoft.com adresine yazılı olarak iletebilirsiniz; başvurular en geç 30 gün içinde yanıtlanır.
@@ -133,6 +133,9 @@ export function Legal({ kind }: { kind: LegalKind }) {
         <p className="mt-1 text-xs text-slate-400">Son güncelleme: {new Date().toLocaleDateString('tr-TR')} · Veri sorumlusu: Polimersoft</p>
         <article className="prose prose-slate mt-8 max-w-none whitespace-pre-wrap text-sm leading-relaxed text-slate-700">{body}</article>
       </main>
+      <footer className="border-t border-slate-100 px-4 py-6 text-center text-[11px] text-slate-500">
+        Polimersoft · Gaziosmanpaşa, İstanbul · +90 543 507 33 42 · info@polimersoft.com
+      </footer>
     </div>
   );
 }

@@ -1,7 +1,8 @@
 import cron from 'node-cron';
 import crypto from 'crypto';
 import { getDb, nowIso, getSiteSettings } from './db';
-import { decryptJson } from './security';
+import { decryptJson, decryptSecret } from './security';
+import { SENDER_CONTACT, unsubscribeUrlFor } from './growth';
 import {
   ageTurning,
   featureEnabled,
@@ -33,6 +34,9 @@ type ContactRow = {
   phone: string | null;
   email: string | null;
   telegram_chat_id: string | null;
+  consent_marketing: number;
+  unsubscribe_token: string | null;
+  unsubscribed_at: string | null;
 };
 
 type TenantRow = { id: string; name: string };
@@ -113,6 +117,7 @@ async function deliver(
 ): Promise<void> {
   const feature = FEATURE_BY_CHANNEL[channel.channel];
   if (!opts.force && (!feature || !featureEnabled(tenant.id, feature))) return;
+  if (contact.unsubscribed_at) return;
   if (alreadySentToday(tenant.id, contact.id, channel.channel)) return;
 
   const vars = {
@@ -134,7 +139,10 @@ async function deliver(
   }
 
   const template = pickTemplate(tenant.id, channel.channel, businessName);
-  const text = fillTemplate(template, vars);
+  const baseText = fillTemplate(template, vars);
+  const unsubscribeUrl = unsubscribeUrlFor(contact);
+  const optOutText = unsubscribeUrl ? `Çıkmak için: ${unsubscribeUrl}` : 'Çıkmak için: info@polimersoft.com';
+  const text = `${baseText}\n\n— ${SENDER_CONTACT}\n${optOutText}`;
   const config = decryptJson<Record<string, unknown>>(channel.config);
 
   let result = { success: false, detail: 'kanal devre dışı' };
@@ -144,19 +152,20 @@ async function deliver(
     result = await sendTelegram(config as never, contact.telegram_chat_id, text);
   } else if (channel.channel === 'email') {
     const subject = `${businessName} — Özel gün kutlaması`;
+    const footerHtml = `<hr style="border:none;border-top:1px solid #e2e8f0;margin:20px 0 10px"><p style="font-size:12px;color:#64748b;line-height:1.5">${SENDER_CONTACT}<br>${unsubscribeUrl ? `<a href="${unsubscribeUrl}">Pazarlama e-postalarından çıkın</a>` : 'Çıkmak için info@polimersoft.com adresine yazın.'}</p>`;
     result = await sendEmail(
       {
         host: (config.host as string) || site.smtp_host,
         port: (config.port as string) || site.smtp_port,
         user: (config.user as string) || site.smtp_user,
-        pass: (config.pass as string) || site.smtp_pass,
+        pass: (config.pass as string) || decryptSecret(site.smtp_pass),
         from: (config.from as string) || site.smtp_from,
         secure: String(config.secure ?? site.smtp_secure) === 'true',
       },
       contact.email || '',
       subject,
       text,
-      `<div style="font-family:system-ui,sans-serif;line-height:1.6">${text.replace(/\n/g, '<br/>')}</div>`,
+      `<div style="font-family:system-ui,sans-serif;line-height:1.6">${baseText.replace(/\n/g, '<br/>')}${footerHtml}</div>`,
     );
   }
 
@@ -169,6 +178,7 @@ function contactsWithEventToday(tenantId: string, year: number, month: number, d
     .all(tenantId) as ContactRow[];
   const due: ContactRow[] = [];
   for (const c of contacts) {
+    if (c.unsubscribed_at) continue;
     const md = monthDayOf(c.birth_date);
     if (md && md.month === month && md.day === day) {
       due.push(c);
