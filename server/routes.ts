@@ -1317,6 +1317,7 @@ export function registerRoutes(app: Express): void {
       'brand_name', 'whatsapp_number', 'support_email', 'about_text', 'contact_text',
       'smtp_host', 'smtp_port', 'smtp_user', 'smtp_pass', 'smtp_from', 'smtp_secure',
       'plan_prices', 'kvkk_text', 'cookie_policy_text', 'privacy_policy_text', 'terms_text',
+      'maintenance_mode', 'maintenance_message',
     ];
     const body = req.body || {};
     for (const key of allowed) {

@@ -21,6 +21,7 @@ const SITE_KEYS: { key: string; label: string; type?: 'text' | 'textarea' }[] = 
   { key: 'cookie_policy_text', label: 'Çerez politikası', type: 'textarea' },
   { key: 'privacy_policy_text', label: 'Gizlilik politikası', type: 'textarea' },
   { key: 'terms_text', label: 'Kullanım koşulları', type: 'textarea' },
+  { key: 'maintenance_message', label: 'Bakım modu mesajı', type: 'textarea' },
 ];
 
 export function SuperAdmin() {
@@ -82,6 +83,18 @@ export function SuperAdmin() {
     try {
       await api.put('/super/site-settings', settings);
       notify('Site ayarları kaydedildi.');
+    } catch (e) { notify((e as Error).message); }
+  };
+
+  const toggleMaintenance = async () => {
+    const next = settings.maintenance_mode === '1' ? '0' : '1';
+    try {
+      await api.put('/super/site-settings', {
+        maintenance_mode: next,
+        maintenance_message: settings.maintenance_message || '',
+      });
+      setSettings({ ...settings, maintenance_mode: next });
+      notify(next === '1' ? 'Bakım modu açıldı. Ziyaretçiler bakım ekranı görüyor.' : 'Bakım modu kapatıldı. Site yeniden yayında.');
     } catch (e) { notify((e as Error).message); }
   };
 
@@ -232,6 +245,22 @@ export function SuperAdmin() {
         {tab === 'site' && (
           <Card className="p-5 text-slate-900">
             <h2 className="mb-4 flex items-center gap-2 text-sm font-bold"><Settings className="h-4 w-4" /> Site ve vitrin ayarları</h2>
+            <div className={`mb-5 rounded-2xl border p-4 ${settings.maintenance_mode === '1' ? 'border-red-300 bg-red-50' : 'border-slate-200 bg-slate-50'}`}>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                    Bakım Modu
+                    <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${settings.maintenance_mode === '1' ? 'bg-red-600 text-white' : 'bg-emerald-100 text-emerald-700'}`}>
+                      {settings.maintenance_mode === '1' ? 'AÇIK' : 'KAPALI'}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs text-slate-500">Açıkken ziyaretçiler bakım ekranı görür; süper admin paneli etkilenmez.</p>
+                </div>
+                <Button variant={settings.maintenance_mode === '1' ? 'primary' : 'success'} onClick={toggleMaintenance}>
+                  {settings.maintenance_mode === '1' ? 'Bakım Modunu Kapat' : 'Bakım Modunu Aç'}
+                </Button>
+              </div>
+            </div>
             <div className="grid gap-3 md:grid-cols-2">
               {SITE_KEYS.map((f) => (
                 <div key={f.key} className={f.type === 'textarea' ? 'md:col-span-2' : ''}>
