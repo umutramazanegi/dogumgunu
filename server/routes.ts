@@ -350,6 +350,35 @@ export function registerRoutes(app: Express): void {
     }
     res.json({ success: true, ...otp });  });
 
+  // Polimersoft panelinden tek tıkla süper admin girişi (HMAC imzalı kısa ömürlü token)
+  app.get('/api/sso/enter', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    try {
+      const secret = process.env.SSO_SHARED_SECRET || '';
+      const token = String(req.query.token || '');
+      if (secret.length < 16 || !token) return res.status(404).send('SSO kapalı');
+      const [payload, sig] = token.split('.');
+      if (!payload || !sig) return res.status(400).send('Geçersiz token');
+      const expected = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
+      const a = Buffer.from(sig);
+      const b = Buffer.from(expected);
+      if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return res.status(403).send('Geçersiz imza');
+      const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as { aud?: string; exp?: number };
+      const now = Math.floor(Date.now() / 1000);
+      if (data.aud !== 'dogumgunu' || typeof data.exp !== 'number' || data.exp < now) return res.status(403).send('Token süresi dolmuş');
+      const user = getDb().prepare("SELECT * FROM users WHERE role = 'super_admin' AND is_active = 1 LIMIT 1").get() as
+        | { id: string; tenant_id: string }
+        | undefined;
+      if (!user) return res.status(404).send('Süper admin bulunamadı');
+      setSessionCookie(req, res, { userId: user.id, tenantId: user.tenant_id, role: 'super_admin' });
+      writeAuditLog(user.tenant_id ?? null, user.id, 'auth.sso.ok', 'Polimersoft panelinden süper admin girişi', clientIp(req));
+      return res.redirect(302, '/super-admin');
+    } catch {
+      return res.status(400).send('SSO hatası');
+    }
+  });
+
   app.post('/api/auth/login', async (req, res) => {
     if (!rateLimit(`login:${clientIp(req)}`, 10, 10 * 60 * 1000)) {
       return fail(res, 429, 'Çok fazla giriş denemesi. Lütfen 10 dakika sonra deneyin.');
