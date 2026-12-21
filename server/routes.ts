@@ -104,8 +104,8 @@ function sendOtp(userId: string, email: string | null): { delivered: boolean; de
     },
     email,
     'Polimersoft doğrulama kodunuz',
-    `Doğrulama kodunuz: ${code}\n\nKod 10 dakika geçerlidir.`,
-    `<p>Doğrulama kodunuz: <b style="font-size:22px">${code}</b></p><p>Kod 10 dakika geçerlidir.</p>`,
+    `Doğrulama kodunuz: ${code}\n\nKod 10 dakika geçerlidir.\n\nE-postayı gelen kutunuzda göremiyorsanız spam / gereksiz klasörünü kontrol etmeyi unutmayın. Gönderen adresini (info@polimersoft.com) güvenli listeye ekleyebilirsiniz.`,
+    `<p>Doğrulama kodunuz: <b style="font-size:22px">${code}</b></p><p>Kod 10 dakika geçerlidir.</p><p style="font-size:12px;color:#64748b;margin-top:16px">E-postayı gelen kutunuzda göremiyorsanız spam / gereksiz klasörünü kontrol etmeyi unutmayın. Gönderen adresini (info@polimersoft.com) güvenli listeye ekleyebilirsiniz.</p>`,
   ).then((r) => {
     if (!r.success) console.error('[OTP] e-posta gönderilemedi:', r.detail);
   });
