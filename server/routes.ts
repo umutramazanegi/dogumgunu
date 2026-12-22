@@ -73,6 +73,68 @@ function requireSuper(req: Request, res: Response, next: NextFunction) {
   next();
 }
 
+// ---------- Account deletion helpers ----------
+
+const TENANT_SCOPED_TABLES = [
+  'contacts',
+  'special_days',
+  'message_templates',
+  'channel_settings',
+  'coupons',
+  'coupon_redemptions',
+  'reviews',
+  'nps_responses',
+  'appointments',
+  'campaigns',
+  'referrals',
+  'send_logs',
+  'upgrade_requests',
+  'licenses',
+  'audit_logs',
+];
+
+function purgeTenantData(tenantId: string): void {
+  const db = getDb();
+  const tx = db.transaction(() => {
+    const userIds = db.prepare('SELECT id FROM users WHERE tenant_id = ?').all(tenantId) as { id: string }[];
+    for (const u of userIds) {
+      db.prepare('DELETE FROM otp_codes WHERE user_id = ?').run(u.id);
+    }
+    for (const table of TENANT_SCOPED_TABLES) {
+      db.prepare(`DELETE FROM ${table} WHERE tenant_id = ?`).run(tenantId);
+    }
+    db.prepare('DELETE FROM users WHERE tenant_id = ?').run(tenantId);
+    db.prepare('DELETE FROM tenants WHERE id = ?').run(tenantId);
+  });
+  tx();
+}
+
+function planChangeType(current: string | null | undefined, requested: PlanId): 'upgrade' | 'downgrade' | 'same' {
+  const cur = PLAN_ORDER.indexOf((current as PlanId) || 'trial');
+  const req = PLAN_ORDER.indexOf(requested);
+  if (req === cur) return 'same';
+  return req > cur ? 'upgrade' : 'downgrade';
+}
+
+function grantLicense(tenantId: string, plan: PlanId, mode: 'extend' | 'supersede'): void {
+  const db = getDb();
+  const now = new Date();
+  const days = PLANS[plan].days;
+  const active = getActiveLicense(tenantId);
+  const tx = db.transaction(() => {
+    let start = now;
+    if (mode === 'extend' && active) {
+      const currentEnd = new Date(active.end_date);
+      start = currentEnd > now ? currentEnd : now;
+    }
+    db.prepare("UPDATE licenses SET status='superseded' WHERE tenant_id = ? AND status='active'").run(tenantId);
+    const end = new Date(start.getTime() + days * 24 * 60 * 60 * 1000);
+    db.prepare('INSERT INTO licenses (id, tenant_id, plan, status, start_date, end_date, created_at) VALUES (?,?,?,?,?,?,?)')
+      .run(uuid(), tenantId, plan, 'active', start.toISOString(), end.toISOString(), nowIso());
+  });
+  tx();
+}
+
 // ---------- OTP helpers ----------
 
 function sendOtp(userId: string, email: string | null): { delivered: boolean; devCode?: string; autoVerified?: boolean } {
@@ -431,6 +493,28 @@ export function registerRoutes(app: Express): void {
       features: planDef(tenantPlan(session.tenantId)).features,
       limits: contactLimitBreakdown(session.tenantId),
     });
+  });
+
+  // ---------- ACCOUNT (self-service termination) ----------
+
+  app.delete('/api/account', requireAuth, (req, res) => {
+    const { session } = req as Authed;
+    if (session.role !== 'owner') {
+      return fail(res, 403, 'Hesabı yalnızca işletme sahibi sonlandırabilir.');
+    }
+    if (req.body?.confirm !== true) {
+      return fail(res, 400, 'Silme işleminin geri alınamayacağını onaylamanız gerekiyor.');
+    }
+    if (session.tenantId === 'platform') {
+      return fail(res, 400, 'Platform hesabı silinemez.');
+    }
+    const tenant = db.prepare('SELECT id FROM tenants WHERE id = ?').get(session.tenantId) as { id: string } | undefined;
+    if (!tenant) return fail(res, 404, 'Hesap bulunamadı.');
+
+    purgeTenantData(session.tenantId);
+    writeAuditLog(null, null, 'account.delete', `Hesap kalıcı olarak silindi (tenant: ${session.tenantId})`, clientIp(req));
+    clearSessionCookie(res);
+    res.json({ success: true });
   });
 
   // ---------- CONTACTS ----------
@@ -1191,26 +1275,33 @@ export function registerRoutes(app: Express): void {
 
   app.post('/api/license/request', requireAuth, (req, res) => {
     const { session } = req as Authed;
+    if (session.role !== 'owner') {
+      return fail(res, 403, 'Paket değişikliği talebini yalnızca işletme sahibi gönderebilir.');
+    }
     if (!rateLimit(`upgrade:${session.tenantId}`, 5, 60 * 60 * 1000)) {
       return fail(res, 429, 'Çok fazla talep gönderdiniz. Lütfen bir süre sonra tekrar deneyin.');
     }
     const plan = String(req.body?.plan || '') as PlanId;
     if (!PLANS[plan]) return fail(res, 400, 'Geçerli bir paket seçin.');
+    if (plan === 'trial') return fail(res, 400, 'Deneme paketine geri dönülemez.');
     const note = cleanString(req.body?.note, 1000);
+    const currentPlan = tenantPlan(session.tenantId);
+    const direction = planChangeType(currentPlan, plan);
+    if (direction === 'same') return fail(res, 400, 'Zaten bu pakettesiniz.');
 
     const pending = db
       .prepare("SELECT id FROM upgrade_requests WHERE tenant_id = ? AND status = 'pending' LIMIT 1")
       .get(session.tenantId) as { id: string } | undefined;
 
     if (pending) {
-      db.prepare('UPDATE upgrade_requests SET requested_plan = ?, note = ?, created_at = ? WHERE id = ?')
-        .run(plan, note, nowIso(), pending.id);
+      db.prepare('UPDATE upgrade_requests SET requested_plan = ?, request_type = ?, note = ?, created_at = ? WHERE id = ?')
+        .run(plan, direction, note, nowIso(), pending.id);
     } else {
       db.prepare(
-        'INSERT INTO upgrade_requests (id, tenant_id, requested_plan, note, status, created_at) VALUES (?,?,?,?,?,?)',
-      ).run(uuid(), session.tenantId, plan, note, 'pending', nowIso());
+        'INSERT INTO upgrade_requests (id, tenant_id, requested_plan, request_type, note, status, created_at) VALUES (?,?,?,?,?,?,?)',
+      ).run(uuid(), session.tenantId, plan, direction, note, 'pending', nowIso());
     }
-    res.json({ success: true });
+    res.json({ success: true, request_type: direction });
   });
 
   app.delete('/api/license/request', requireAuth, (req, res) => {
@@ -1234,11 +1325,32 @@ export function registerRoutes(app: Express): void {
   });
 
   app.put('/api/super/requests/:id', requireSuper, (req, res) => {
+    const adminNote = cleanString(req.body?.admin_note, 1000);
+    const existing = db.prepare('SELECT * FROM upgrade_requests WHERE id = ?').get(req.params.id) as
+      | { id: string; tenant_id: string; requested_plan: string; request_type: string }
+      | undefined;
+    if (!existing) return fail(res, 404, 'Talep bulunamadı.');
+
+    if (req.body?.apply === true) {
+      const plan = existing.requested_plan as PlanId;
+      if (!PLANS[plan]) return fail(res, 400, 'Talepteki paket geçersiz.');
+      if (existing.tenant_id === 'platform') return fail(res, 400, 'Platform hesabı değiştirilemez.');
+      const mode = req.body?.mode === 'extend' ? 'extend' : 'supersede';
+      grantLicense(existing.tenant_id, plan, mode);
+      writeAuditLog(
+        existing.tenant_id,
+        null,
+        'license.change',
+        `Talep onayı: ${plan} (${existing.request_type || 'upgrade'}, ${mode})`,
+        clientIp(req),
+      );
+      db.prepare("UPDATE upgrade_requests SET status = 'closed', admin_note = ?, handled_at = ? WHERE id = ?")
+        .run(adminNote, nowIso(), req.params.id);
+      return res.json({ success: true, applied: plan });
+    }
+
     const status = String(req.body?.status || '');
     if (!['pending', 'contacted', 'closed'].includes(status)) return fail(res, 400, 'Geçersiz durum.');
-    const adminNote = cleanString(req.body?.admin_note, 1000);
-    const existing = db.prepare('SELECT id FROM upgrade_requests WHERE id = ?').get(req.params.id);
-    if (!existing) return fail(res, 404, 'Talep bulunamadı.');
     db.prepare('UPDATE upgrade_requests SET status = ?, admin_note = ?, handled_at = ? WHERE id = ?')
       .run(status, adminNote, status === 'pending' ? null : nowIso(), req.params.id);
     res.json({ success: true });
@@ -1290,25 +1402,7 @@ export function registerRoutes(app: Express): void {
     const tenant = db.prepare('SELECT id FROM tenants WHERE id = ?').get(tenantId);
     if (!tenant) return fail(res, 404, 'İşletme bulunamadı.');
 
-    const now = new Date();
-    const days = PLANS[plan].days;
-    const active = getActiveLicense(tenantId);
-
-    const tx = db.transaction(() => {
-      let start = now;
-      if (mode === 'extend' && active) {
-        // Append to the current end date; replace the active row.
-        const currentEnd = new Date(active.end_date);
-        start = currentEnd > now ? currentEnd : now;
-        db.prepare("UPDATE licenses SET status='superseded' WHERE tenant_id = ? AND status='active'").run(tenantId);
-      } else {
-        db.prepare("UPDATE licenses SET status='superseded' WHERE tenant_id = ? AND status='active'").run(tenantId);
-      }
-      const end = new Date(start.getTime() + days * 24 * 60 * 60 * 1000);
-      db.prepare('INSERT INTO licenses (id, tenant_id, plan, status, start_date, end_date, created_at) VALUES (?,?,?,?,?,?,?)')
-        .run(uuid(), tenantId, plan, 'active', start.toISOString(), end.toISOString(), nowIso());
-    });
-    tx();
+    grantLicense(tenantId, plan, mode);
     writeAuditLog(tenantId, null, 'license.change', `Lisans: ${plan} (${mode})`, clientIp(req));
     res.json({ success: true });
   });
@@ -1322,17 +1416,8 @@ export function registerRoutes(app: Express): void {
   app.delete('/api/super/tenants/:id', requireSuper, (req, res) => {
     const tenantId = req.params.id;
     if (tenantId === 'platform') return fail(res, 400, 'Platform işletmesi silinemez.');
-    const tx = db.transaction(() => {
-      const userIds = db.prepare('SELECT id FROM users WHERE tenant_id = ?').all(tenantId) as { id: string }[];
-      for (const u of userIds) {
-        db.prepare('DELETE FROM otp_codes WHERE user_id = ?').run(u.id);
-      }
-      for (const table of ['send_logs', 'coupons', 'message_templates', 'special_days', 'contacts', 'channel_settings', 'licenses', 'users']) {
-        db.prepare(`DELETE FROM ${table} WHERE tenant_id = ?`).run(tenantId);
-      }
-      db.prepare('DELETE FROM tenants WHERE id = ?').run(tenantId);
-    });
-    tx();
+    purgeTenantData(tenantId);
+    writeAuditLog(null, null, 'tenant.delete', `İşletme silindi (tenant: ${tenantId})`, clientIp(req));
     res.json({ success: true });
   });
 

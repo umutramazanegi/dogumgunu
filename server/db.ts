@@ -234,6 +234,7 @@ CREATE TABLE IF NOT EXISTS upgrade_requests (
   id TEXT PRIMARY KEY,
   tenant_id TEXT NOT NULL,
   requested_plan TEXT NOT NULL,
+  request_type TEXT NOT NULL DEFAULT 'upgrade',
   note TEXT,
   status TEXT NOT NULL DEFAULT 'pending',
   admin_note TEXT,
@@ -402,6 +403,7 @@ function migrate(): void {
   ensureColumn('tenants', 'referral_reward', 'referral_reward TEXT');
   ensureColumn('tenants', 'nps_enabled', 'nps_enabled INTEGER NOT NULL DEFAULT 1');
   ensureColumn('campaigns', 'template_id', 'template_id TEXT');
+  ensureColumn('upgrade_requests', 'request_type', "request_type TEXT NOT NULL DEFAULT 'upgrade'");
   // KVKK izin kayıtları
   ensureColumn('users', 'consent_marketing', 'consent_marketing INTEGER NOT NULL DEFAULT 0');
   ensureColumn('users', 'consent_at', 'consent_at TEXT');

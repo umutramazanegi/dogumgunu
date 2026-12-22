@@ -79,6 +79,19 @@ export function SuperAdmin() {
     }
   };
 
+  const approveRequest = async (id: string) => {
+    if (!confirm('Bu talep onaylanacak ve müşterinin lisansı istenen pakete göre güncellenecek. Devam edilsin mi?')) return;
+    try {
+      await api.put(`/super/requests/${id}`, { status: 'closed', apply: true });
+      setRequests(await api.get<UpgradeRequest[]>('/super/requests'));
+      const s = await api.get<{ pendingRequests: number }>('/super/stats');
+      setStats((prev) => (prev ? { ...prev, pendingRequests: s.pendingRequests } : prev));
+      notify('Talep onaylandı ve lisans uygulandı.');
+    } catch (e) {
+      notify((e as Error).message);
+    }
+  };
+
   const saveSettings = async () => {
     try {
       await api.put('/super/site-settings', settings);
@@ -182,7 +195,7 @@ export function SuperAdmin() {
         {tab === 'requests' && (
           <div className="space-y-3">
             <p className="text-[11px] text-slate-400">
-              Müşteri lisans yükseltmek istediğinde buraya düşer. Ödemeyi aldıktan sonra “Lisans” ekranından paketi tanımlayın, sonra talebi kapatın.
+              Müşteri paketini yükseltmek veya düşürmek istediğinde buraya düşer. Ödemeyi aldıktan sonra “Onayla ve uygula” ile lisansı güncelleyebilir ya da “Lisans” ekranından özel süre tanımlayabilirsiniz.
             </p>
             <div className="overflow-x-auto rounded-2xl border border-white/10">
               <table className="w-full min-w-[820px] text-left text-sm">
@@ -207,7 +220,14 @@ export function SuperAdmin() {
                         <p className="font-semibold">{r.tenant_name}</p>
                         <p className="text-[11px] text-slate-500">{r.owner_username} · {r.owner_email}</p>
                       </td>
-                      <td className="px-4 py-3"><Badge tone="brand">{r.requested_plan}</Badge></td>
+                      <td className="px-4 py-3">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge tone="brand">{r.requested_plan}</Badge>
+                          <Badge tone={r.request_type === 'downgrade' ? 'slate' : 'green'}>
+                            {r.request_type === 'downgrade' ? 'Düşürme' : 'Yükseltme'}
+                          </Badge>
+                        </div>
+                      </td>
                       <td className="px-4 py-3 text-xs text-slate-400">{r.current_plan || '—'}</td>
                       <td className="max-w-[220px] px-4 py-3 text-xs text-slate-400">{r.note || '—'}</td>
                       <td className="px-4 py-3 text-xs text-slate-400">{new Date(r.created_at).toLocaleString('tr-TR')}</td>
@@ -217,7 +237,15 @@ export function SuperAdmin() {
                         </Badge>
                       </td>
                       <td className="px-4 py-3 text-right whitespace-nowrap">
-                        {r.status !== 'contacted' && (
+                        {r.status !== 'closed' && (
+                          <button
+                            onClick={() => approveRequest(r.id)}
+                            className="mr-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/20"
+                          >
+                            Onayla ve uygula
+                          </button>
+                        )}
+                        {r.status !== 'contacted' && r.status !== 'closed' && (
                           <button
                             onClick={() => updateRequest(r.id, 'contacted')}
                             className="mr-1 rounded-lg border border-brand-500/40 bg-brand-500/10 px-2 py-1 text-[11px] font-semibold text-brand-300 hover:bg-brand-500/20"
@@ -228,7 +256,7 @@ export function SuperAdmin() {
                         {r.status !== 'closed' && (
                           <button
                             onClick={() => updateRequest(r.id, 'closed')}
-                            className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/20"
+                            className="rounded-lg border border-slate-500/40 bg-slate-500/10 px-2 py-1 text-[11px] font-semibold text-slate-300 hover:bg-slate-500/20"
                           >
                             Kapat
                           </button>

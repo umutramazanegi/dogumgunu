@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   BarChart3,
   Cake,
   Check,
@@ -21,10 +22,10 @@ import { LanguageSwitcher } from '../components/LanguageSwitcher';
 import { api, type ChannelSetting, type Contact, type Coupon, type Me, type SendLog, type Stats, type Template, type UpgradeRequest } from '../lib/api';
 import { navigate } from '../lib/router';
 import { Badge, Button, Card, Input, Label, Modal, Select, Textarea, cn } from '../components/ui';
-import { PLANS, planDef } from '../shared/plans';
+import { PLANS, PLAN_ORDER, planDef, type PlanId } from '../shared/plans';
 import { GrowthPanel } from './GrowthPanel';
 
-type Tab = 'overview' | 'contacts' | 'growth' | 'templates' | 'channels' | 'coupons' | 'logs' | 'license';
+type Tab = 'overview' | 'contacts' | 'growth' | 'templates' | 'channels' | 'coupons' | 'logs' | 'license' | 'account';
 
 const EMPTY_CONTACT = { full_name: '', birth_date: '', phone: '', email: '', telegram_chat_id: '', group_name: '', notes: '', consent_marketing: false };
 
@@ -142,6 +143,7 @@ export function Dashboard() {
     { id: 'coupons', label: t('dash.coupons') },
     { id: 'logs', label: t('dash.logs') },
     { id: 'license', label: t('dash.license') },
+    { id: 'account', label: 'Hesap' },
   ];
 
   if (loading) {
@@ -494,6 +496,24 @@ export function Dashboard() {
             <UpgradeRequestCard currentPlan={planKey} onDone={() => refreshAfter()} notify={notify} />
           </div>
         )}
+
+        {tab === 'account' && (
+          <div className="space-y-4 fade-in">
+            <Card className="p-5">
+              <h2 className="text-sm font-bold text-slate-900">Hesap ve üyelik</h2>
+              <p className="mt-1 text-xs text-slate-500">
+                Mevcut paketiniz: <b>{t(`plan.${planKey}`)}</b>
+                {me?.license.license?.end_date ? ` · Bitiş: ${new Date(me.license.license.end_date).toLocaleDateString('tr-TR')}` : ''}
+                {me?.license.daysLeft !== null && me?.license.daysLeft !== undefined ? ` · Kalan: ${me.license.daysLeft} gün` : ''}
+              </p>
+              <p className="mt-1 text-xs text-slate-500">Paketinizi yükseltmek veya düşürmek için aşağıdan talep gönderebilirsiniz.</p>
+            </Card>
+
+            <UpgradeRequestCard currentPlan={planKey} onDone={() => refreshAfter()} notify={notify} />
+
+            <AccountDangerZone role={me?.user.role} notify={notify} />
+          </div>
+        )}
       </div>
 
       <AddContactModal open={showAdd} onClose={() => setShowAdd(false)} maxHint={planDef(planKey).maxContacts} onSaved={async () => { setShowAdd(false); await refreshAfter(); notify('Kişi eklendi.'); }} onError={(m) => notify(m, 'err')} />
@@ -721,6 +741,10 @@ function UpgradeRequestCard({
   const [requests, setRequests] = useState<UpgradeRequest[]>([]);
   const [busy, setBusy] = useState(false);
 
+  const planLabel = (id: string) => PLAN_LABELS[id] || id;
+  const rank = (id: string) => PLAN_ORDER.indexOf(id as PlanId);
+  const direction = rank(plan) > rank(currentPlan) ? 'upgrade' : rank(plan) < rank(currentPlan) ? 'downgrade' : 'same';
+
   const load = async () => {
     try {
       setRequests(await api.get<UpgradeRequest[]>('/license/requests'));
@@ -768,15 +792,18 @@ function UpgradeRequestCard({
 
   return (
     <Card className="p-5">
-      <h3 className="text-sm font-bold text-slate-900">Lisans yükseltme talebi</h3>
+      <h3 className="text-sm font-bold text-slate-900">Paket değişikliği talebi</h3>
       <p className="mt-1 text-xs text-slate-500">
-        Paketinizi yükseltmek istiyorsanız buradan talep bırakın. Talebiniz yönetim paneline düşer; ekibimiz size ulaşır ve ödemeyi onayladıktan sonra lisansınızı günceller.
+        Paketinizi yükseltmek veya düşürmek için buradan talep bırakın. Talebiniz yönetim paneline düşer; ekibimiz size ulaşır ve onaydan sonra lisansınızı günceller.
       </p>
 
       {pending ? (
         <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4">
-          <p className="text-sm font-semibold text-amber-900">
-            Talebiniz alındı: {PLANS[pending.requested_plan as keyof typeof PLANS] ? pending.requested_plan : pending.requested_plan} paketi
+          <p className="flex flex-wrap items-center gap-2 text-sm font-semibold text-amber-900">
+            Talebiniz alındı: {planLabel(pending.requested_plan)} paketi
+            <Badge tone={pending.request_type === 'downgrade' ? 'slate' : 'brand'}>
+              {pending.request_type === 'downgrade' ? 'Düşürme' : 'Yükseltme'}
+            </Badge>
           </p>
           <p className="mt-1 text-xs text-amber-800">
             Durum: <b>{statusLabel[pending.status] || pending.status}</b> · {new Date(pending.created_at).toLocaleString('tr-TR')}
@@ -787,21 +814,27 @@ function UpgradeRequestCard({
       ) : (
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
           <div>
-            <Label>Yükseltmek istediğiniz paket</Label>
+            <Label>{direction === 'downgrade' ? 'Düşürmek' : 'Yükseltmek'} istediğiniz paket</Label>
             <Select value={plan} onChange={(e) => setPlan(e.target.value)}>
-              <option value="monthly">Aylık (50 kişi)</option>
-              <option value="quarterly">3 Aylık (100 kişi)</option>
-              <option value="semiannual">6 Aylık (300 kişi)</option>
-              <option value="yearly">Yıllık (sınırsız)</option>
+              {PLAN_ORDER.filter((p) => p !== 'trial').map((p) => (
+                <option key={p} value={p} disabled={p === currentPlan}>
+                  {planLabel(p)} ({planDef(p).maxContacts === null ? 'sınırsız' : `${planDef(p).maxContacts} kişi`}){p === currentPlan ? ' — mevcut' : ''}
+                </option>
+              ))}
             </Select>
+            {direction !== 'same' && (
+              <p className="mt-1 text-[11px] text-slate-500">
+                Bu talep <b>{direction === 'upgrade' ? 'yükseltme' : 'düşürme'}</b> olarak yönetim paneline iletilir.
+              </p>
+            )}
           </div>
           <div>
             <Label>Not (opsiyonel)</Label>
             <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Örn. fatura bilgisi, kaç kişiye ihtiyacım var" />
           </div>
           <div className="sm:col-span-2">
-            <Button full onClick={send} disabled={busy}>
-              {busy ? 'Gönderiliyor…' : 'Talep gönder'}
+            <Button full onClick={send} disabled={busy || direction === 'same'}>
+              {busy ? 'Gönderiliyor…' : direction === 'downgrade' ? 'Düşürme talebi gönder' : 'Yükseltme talebi gönder'}
             </Button>
           </div>
         </div>
@@ -813,7 +846,10 @@ function UpgradeRequestCard({
           <ul className="mt-2 divide-y divide-slate-100 text-xs">
             {requests.map((r) => (
               <li key={r.id} className="flex items-center justify-between py-2">
-                <span className="text-slate-700">{r.requested_plan} paketi</span>
+                <span className="text-slate-700">
+                  {planLabel(r.requested_plan)} paketi
+                  <span className="ml-1 text-slate-400">({r.request_type === 'downgrade' ? 'düşürme' : 'yükseltme'})</span>
+                </span>
                 <span className="flex items-center gap-2">
                   <Badge tone={r.status === 'pending' ? 'amber' : r.status === 'contacted' ? 'brand' : 'slate'}>
                     {statusLabel[r.status] || r.status}
@@ -825,6 +861,78 @@ function UpgradeRequestCard({
           </ul>
         </div>
       )}
+    </Card>
+  );
+}
+
+const PLAN_LABELS: Record<string, string> = {
+  trial: 'Deneme',
+  monthly: 'Aylık',
+  quarterly: '3 Aylık',
+  semiannual: '6 Aylık',
+  yearly: 'Yıllık',
+};
+
+function AccountDangerZone({ role, notify }: { role?: string; notify: (m: string, type?: 'ok' | 'err') => void }) {
+  const [open, setOpen] = useState(false);
+  const [ack, setAck] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  if (role && role !== 'owner') {
+    return (
+      <Card className="p-5">
+        <h3 className="text-sm font-bold text-slate-900">Üyeliği sonlandırma</h3>
+        <p className="mt-1 text-xs text-slate-500">Hesabı yalnızca işletme sahibi sonlandırabilir.</p>
+      </Card>
+    );
+  }
+
+  const terminate = async () => {
+    setBusy(true);
+    try {
+      await api.del('/account', { confirm: true });
+      navigate('/login');
+    } catch (err) {
+      notify((err as Error).message, 'err');
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card className="border-rose-200 p-5">
+      <div className="flex items-start gap-3">
+        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-rose-600"><AlertTriangle className="h-5 w-5" /></span>
+        <div className="flex-1">
+          <h3 className="text-sm font-bold text-rose-900">Üyeliğimi sonlandır</h3>
+          <p className="mt-1 text-xs leading-relaxed text-slate-600">
+            Bu işlem hesabınızı ve tüm verilerinizi (kişiler, şablonlar, kampanyalar, kuponlar, gönderim kayıtları ve lisansınız) kalıcı olarak siler. Silinen hesap ve veriler geri getirilemez.
+          </p>
+          <Button variant="danger" size="sm" className="mt-3" onClick={() => { setAck(false); setOpen(true); }}>
+            <Trash2 className="h-4 w-4" /> Üyeliğimi sonlandır
+          </Button>
+        </div>
+      </div>
+
+      <Modal open={open} onClose={() => !busy && setOpen(false)} title="Üyeliğinizi sonlandırmak üzeresiniz">
+        <div className="space-y-4">
+          <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-900">
+            <p className="font-bold">Bu işlem geri alınamaz.</p>
+            <p className="mt-1 text-xs leading-relaxed">
+              Hesabınız, işletme bilgileriniz, kişileriniz, şablonlarınız, kampanyalarınız ve tüm kayıtlarınız kalıcı olarak silinecek. Onayladığınızda oturumunuz kapanacak ve bir daha bu hesapla giriş yapamayacaksınız.
+            </p>
+          </div>
+          <label className="flex items-start gap-2 text-xs leading-relaxed text-slate-700">
+            <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} className="mt-0.5 h-4 w-4 rounded border-slate-300" />
+            <span>Hesabımın ve verilerimin kalıcı olarak silineceğini, bu işlemin geri dönüşü olmadığını anlıyorum.</span>
+          </label>
+          <div className="flex gap-2">
+            <Button variant="secondary" full onClick={() => setOpen(false)} disabled={busy}>Vazgeç</Button>
+            <Button variant="danger" full onClick={terminate} disabled={!ack || busy}>
+              {busy ? 'Siliniyor…' : 'Onayla ve hesabımı sil'}
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </Card>
   );
 }
