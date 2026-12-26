@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS users (
   password TEXT NOT NULL,
   email TEXT,
   email_verified INTEGER NOT NULL DEFAULT 0,
+  google_id TEXT,
   role TEXT NOT NULL DEFAULT 'owner',
   is_active INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL
@@ -392,6 +393,8 @@ function migrate(): void {
   ensureColumn('contacts', 'special_type', "special_type TEXT DEFAULT 'birthday'");
   ensureColumn('contacts', 'is_vip', 'is_vip INTEGER NOT NULL DEFAULT 0');
   ensureColumn('users', 'email_verified', 'email_verified INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('users', 'google_id', 'google_id TEXT');
+  database.exec('CREATE INDEX IF NOT EXISTS idx_users_google_id ON users(google_id)');
   ensureColumn('channel_settings', 'reminder_days', 'reminder_days INTEGER NOT NULL DEFAULT 3');
   ensureColumn('tenants', 'extra_contacts', 'extra_contacts INTEGER NOT NULL DEFAULT 0');
   // Growth modules

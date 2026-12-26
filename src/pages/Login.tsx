@@ -9,8 +9,33 @@ import { api } from '../lib/api';
 
 type Mode = 'login' | 'register';
 
+const OAUTH_ERROR_KEYS: Record<string, string> = {
+  disabled: 'login.googleErrDisabled',
+  denied: 'login.googleErrDenied',
+  state: 'login.googleErrState',
+  token: 'login.googleErrToken',
+  email: 'login.googleErrEmail',
+  inactive: 'login.googleErrInactive',
+  signup: 'login.googleErrSignup',
+  license: 'login.googleErrLicense',
+};
+
+function GoogleIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+      <path fill="#4285F4" d="M17.64 9.2c0-.64-.06-1.25-.16-1.84H9v3.48h4.84a4.14 4.14 0 0 1-1.8 2.72v2.26h2.92c1.7-1.57 2.68-3.88 2.68-6.62z" />
+      <path fill="#34A853" d="M9 18c2.43 0 4.47-.8 5.96-2.18l-2.92-2.26c-.8.54-1.84.86-3.04.86-2.34 0-4.32-1.58-5.03-3.7H.96v2.33A9 9 0 0 0 9 18z" />
+      <path fill="#FBBC05" d="M3.97 10.72A5.4 5.4 0 0 1 3.69 9c0-.6.1-1.18.28-1.72V4.95H.96A9 9 0 0 0 0 9c0 1.45.35 2.82.96 4.05l3.01-2.33z" />
+      <path fill="#EA4335" d="M9 3.58c1.32 0 2.5.45 3.44 1.35l2.58-2.58C13.46.9 11.43 0 9 0A9 9 0 0 0 .96 4.95l3.01 2.33C4.68 5.16 6.66 3.58 9 3.58z" />
+    </svg>
+  );
+}
+
 export function Login() {
   const { t } = useI18n();
+  const [oauthErrorCode] = useState(() => new URLSearchParams(window.location.search).get('oauth_error'));
+  const oauthErrorMessage = oauthErrorCode ? t(OAUTH_ERROR_KEYS[oauthErrorCode] || 'login.googleErrGeneric') : '';
+  const kvkkNoteParts = t('login.googleKvkk').split('{kvkk}');
   const [mode, setMode] = useState<Mode>(() => (window.location.search.includes('register=1') ? 'register' : 'login'));
   const [step, setStep] = useState<'form' | 'otp'>('form');
   const [username, setUsername] = useState('');
@@ -163,7 +188,31 @@ export function Login() {
                 </h1>
                 <p className="mt-1 text-sm text-slate-500">{t('login.sub')}</p>
 
-                <form onSubmit={submitForm} className="mt-6 space-y-4">
+                {oauthErrorMessage && (
+                  <p className="mt-4 rounded-lg bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">{oauthErrorMessage}</p>
+                )}
+
+                <a
+                  href="/api/auth/google"
+                  className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-6 py-3 text-base font-semibold text-slate-800 shadow-sm transition-colors hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 focus-visible:ring-offset-2"
+                >
+                  <GoogleIcon /> {t('login.google')}
+                </a>
+                <p className="mt-2 text-center text-[11px] leading-relaxed text-slate-400">
+                  {kvkkNoteParts[0]}
+                  <a href="/kvkk" target="_blank" rel="noreferrer" className="font-medium text-brand-600 hover:underline">
+                    {t('legal.kvkk')}
+                  </a>
+                  {kvkkNoteParts[1] ?? ''}
+                </p>
+
+                <div className="my-5 flex items-center gap-3 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                  <span className="h-px flex-1 bg-slate-200" />
+                  {t('login.or')}
+                  <span className="h-px flex-1 bg-slate-200" />
+                </div>
+
+                <form onSubmit={submitForm} className="space-y-4">
                   <div>
                     <Label>{t('login.username')}</Label>
                     <Input value={username} onChange={(e) => setUsername(e.target.value)} required autoComplete="username" placeholder="isletme_adi" />
