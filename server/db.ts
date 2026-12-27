@@ -44,6 +44,8 @@ CREATE TABLE IF NOT EXISTS users (
   google_id TEXT,
   role TEXT NOT NULL DEFAULT 'owner',
   is_active INTEGER NOT NULL DEFAULT 1,
+  must_change_password INTEGER NOT NULL DEFAULT 0,
+  session_version INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
 );
 
@@ -432,6 +434,8 @@ function migrate(): void {
   ensureColumn('contacts', 'is_vip', 'is_vip INTEGER NOT NULL DEFAULT 0');
   ensureColumn('users', 'email_verified', 'email_verified INTEGER NOT NULL DEFAULT 0');
   ensureColumn('users', 'google_id', 'google_id TEXT');
+  ensureColumn('users', 'must_change_password', 'must_change_password INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('users', 'session_version', 'session_version INTEGER NOT NULL DEFAULT 0');
   database.exec('CREATE INDEX IF NOT EXISTS idx_users_google_id ON users(google_id)');
   ensureColumn('channel_settings', 'reminder_days', 'reminder_days INTEGER NOT NULL DEFAULT 3');
   ensureColumn('tenants', 'extra_contacts', 'extra_contacts INTEGER NOT NULL DEFAULT 0');

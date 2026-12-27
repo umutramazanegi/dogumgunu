@@ -66,7 +66,58 @@ import {
   type Segment,
 } from './growth';
 
-type Authed = Request & { session: SessionPayload };
+type UserRow = {
+  id: string;
+  tenant_id: string | null;
+  username: string;
+  password: string;
+  email: string | null;
+  role: SessionPayload['role'];
+  is_active: number;
+  must_change_password: number;
+  session_version: number;
+};
+
+type Authed = Request & { session: SessionPayload; user: UserRow };
+
+type TargetUser = {
+  id: string;
+  tenant_id: string | null;
+  username: string;
+  email: string | null;
+  role: SessionPayload['role'];
+  session_version: number;
+  must_change_password: number;
+  is_active: number;
+};
+
+const LOGIN_URL = 'https://dogumgunu.polimersoft.com';
+
+function pickChar(chars: string): string {
+  return chars[crypto.randomInt(chars.length)];
+}
+
+function generateStrongPassword(length = 14): string {
+  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const lower = 'abcdefghijkmnpqrstuvwxyz';
+  const digits = '23456789';
+  const symbols = '!@#$%^&*-_=+?';
+  const all = upper + lower + digits + symbols;
+  const len = Math.min(14, Math.max(12, length));
+  const chars = [pickChar(upper), pickChar(lower), pickChar(digits), pickChar(symbols)];
+  while (chars.length < len) chars.push(pickChar(all));
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = crypto.randomInt(i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+  return chars.join('');
+}
+
+function escapeHtmlText(value: string): string {
+  return value.replace(/[<>&"']/g, (c) =>
+    ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&#39;' })[c] as string,
+  );
+}
 
 const uuid = () => crypto.randomUUID();
 
@@ -74,18 +125,51 @@ function fail(res: Response, status: number, error: string, code?: string) {
   return res.status(status).json({ error, code });
 }
 
+function findSessionUser(session: SessionPayload): UserRow | undefined {
+  return getDb()
+    .prepare(
+      'SELECT id, tenant_id, username, password, email, role, is_active, must_change_password, session_version FROM users WHERE id = ?',
+    )
+    .get(session.userId) as UserRow | undefined;
+}
+
+const MUST_CHANGE_ALLOWED_PATHS = new Set(['/api/auth/change-password', '/api/auth/logout', '/api/auth/me']);
+
+function sessionInvalidReason(session: SessionPayload, user: UserRow | undefined): string | null {
+  if (session.imp && session.imp.exp <= Date.now()) return 'Oturum süresi doldu.';
+  if (!user || !user.is_active) return 'Oturum geçersiz.';
+  if ((user.session_version ?? 0) !== (session.sv ?? 0)) return 'Oturum geçersiz. Lütfen tekrar giriş yapın.';
+  return null;
+}
+
 function requireAuth(req: Request, res: Response, next: NextFunction) {
   const session = readSession(req);
   if (!session) return fail(res, 401, 'Giriş yapmanız gerekiyor.');
+  const user = findSessionUser(session);
+  const invalid = sessionInvalidReason(session, user);
+  if (invalid || !user) return fail(res, 401, invalid || 'Oturum geçersiz.');
+  if (!session.imp && user.must_change_password) {
+    const path = String(req.originalUrl || req.url || '').split('?')[0];
+    if (!MUST_CHANGE_ALLOWED_PATHS.has(path)) {
+      return fail(res, 403, 'MUST_CHANGE_PASSWORD', 'MUST_CHANGE_PASSWORD');
+    }
+  }
   (req as Authed).session = session;
+  (req as Authed).user = user;
   next();
 }
 
 function requireSuper(req: Request, res: Response, next: NextFunction) {
   const session = readSession(req);
   if (!session) return fail(res, 401, 'Giriş yapmanız gerekiyor.');
-  if (session.role !== 'super_admin') return fail(res, 403, 'Bu alan için yetkiniz yok.');
+  if (session.imp || session.role !== 'super_admin') return fail(res, 403, 'Bu alan için yetkiniz yok.');
+  const user = findSessionUser(session);
+  const invalid = sessionInvalidReason(session, user);
+  if (invalid || !user) return fail(res, 401, invalid || 'Oturum geçersiz.');
+  if (user.role !== 'super_admin') return fail(res, 403, 'Bu alan için yetkiniz yok.');
+  if (user.must_change_password) return fail(res, 403, 'MUST_CHANGE_PASSWORD', 'MUST_CHANGE_PASSWORD');
   (req as Authed).session = session;
+  (req as Authed).user = user;
   next();
 }
 
@@ -388,6 +472,7 @@ export function registerRoutes(app: Express): void {
       username: string;
       role: SessionPayload['role'];
       is_active: number;
+      session_version?: number;
     };
 
     let existing = db.prepare('SELECT * FROM users WHERE google_id = ?').get(profile.sub) as OAuthUserRow | undefined;
@@ -405,7 +490,7 @@ export function registerRoutes(app: Express): void {
       if (existing.role !== 'super_admin' && !getActiveLicense(existing.tenant_id)) {
         return res.redirect(302, '/login?oauth_error=license');
       }
-      setSessionCookie(req, res, { userId: existing.id, tenantId: existing.tenant_id, role: existing.role });
+      setSessionCookie(req, res, { userId: existing.id, tenantId: existing.tenant_id, role: existing.role, sv: existing.session_version ?? 0 });
       writeAuditLog(existing.tenant_id, existing.id, 'auth.google.ok', `Google ile giriş: ${existing.username}`, clientIp(req));
       return res.redirect(302, existing.role === 'super_admin' ? '/super-admin' : '/app');
     }
@@ -450,7 +535,7 @@ export function registerRoutes(app: Express): void {
       return res.redirect(302, '/login?oauth_error=signup');
     }
 
-    setSessionCookie(req, res, { userId, tenantId, role: 'owner' });
+    setSessionCookie(req, res, { userId, tenantId, role: 'owner', sv: 0 });
     writeAuditLog(tenantId, userId, 'auth.google.signup', `Google ile kayıt: ${username}`, clientIp(req));
     return res.redirect(302, '/app');
   });
@@ -506,9 +591,9 @@ export function registerRoutes(app: Express): void {
 
     const otp = sendOtp(userId, mail);
     if (otp.autoVerified) {
-      const payload: SessionPayload = { userId, tenantId, role: 'owner' };
+      const payload: SessionPayload = { userId, tenantId, role: 'owner', sv: 0 };
       setSessionCookie(req, res, payload);
-      return res.json({ verified: true });
+      return res.json({ verified: true, mustChangePassword: false, impersonation: null });
     }
     res.json({ pending: true, email: mail, ...otp });
   });
@@ -517,7 +602,7 @@ export function registerRoutes(app: Express): void {
     if (!rateLimit(`verify:${clientIp(req)}`, 15, 10 * 60 * 1000)) return fail(res, 429, 'Çok fazla deneme.');
     const { username, code } = req.body || {};
     const user = db.prepare('SELECT * FROM users WHERE username = ?').get(cleanString(username, 60)) as
-      | { id: string; tenant_id: string; role: SessionPayload['role']; email_verified: number }
+      | { id: string; tenant_id: string; username?: string; email?: string | null; role: SessionPayload['role']; email_verified: number; must_change_password?: number; session_version?: number }
       | undefined;
     if (!user) return fail(res, 400, 'Kullanıcı bulunamadı.');
 
@@ -539,22 +624,22 @@ export function registerRoutes(app: Express): void {
     db.prepare('DELETE FROM otp_codes WHERE id = ?').run(otp.id);
     db.prepare('UPDATE users SET email_verified = 1 WHERE id = ?').run(user.id);
 
-    const payload: SessionPayload = { userId: user.id, tenantId: user.tenant_id, role: user.role };
+    const payload: SessionPayload = { userId: user.id, tenantId: user.tenant_id, role: user.role, sv: user.session_version ?? 0 };
     setSessionCookie(req, res, payload);
-    res.json({ success: true });
+    res.json({ success: true, mustChangePassword: Boolean(user.must_change_password), impersonation: null });
   });
 
   app.post('/api/auth/resend', (req, res) => {
     if (!rateLimit(`resend:${clientIp(req)}`, 3, 10 * 60 * 1000)) return fail(res, 429, 'Çok fazla istek. 1 dakika bekleyin.');
     const { username } = req.body || {};
-    const user = db.prepare('SELECT id, email, tenant_id, role FROM users WHERE username = ?').get(cleanString(username, 60)) as
-      | { id: string; email: string | null; tenant_id: string; role: SessionPayload['role'] }
+    const user = db.prepare('SELECT id, email, tenant_id, role, must_change_password, session_version FROM users WHERE username = ?').get(cleanString(username, 60)) as
+      | { id: string; email: string | null; tenant_id: string; role: SessionPayload['role']; must_change_password?: number; session_version?: number }
       | undefined;
     if (!user) return fail(res, 400, 'Kullanıcı bulunamadı.');
     const otp = sendOtp(user.id, user.email);
     if (otp.autoVerified) {
-      setSessionCookie(req, res, { userId: user.id, tenantId: user.tenant_id, role: user.role });
-      return res.json({ success: true, verified: true });
+      setSessionCookie(req, res, { userId: user.id, tenantId: user.tenant_id, role: user.role, sv: user.session_version ?? 0 });
+      return res.json({ success: true, verified: true, mustChangePassword: Boolean(user.must_change_password), impersonation: null });
     }
     res.json({ success: true, ...otp });  });
 
@@ -576,10 +661,10 @@ export function registerRoutes(app: Express): void {
       const now = Math.floor(Date.now() / 1000);
       if (data.aud !== 'dogumgunu' || typeof data.exp !== 'number' || data.exp < now) return res.status(403).send('Token süresi dolmuş');
       const user = getDb().prepare("SELECT * FROM users WHERE role = 'super_admin' AND is_active = 1 LIMIT 1").get() as
-        | { id: string; tenant_id: string }
+        | { id: string; tenant_id: string; session_version?: number }
         | undefined;
       if (!user) return res.status(404).send('Süper admin bulunamadı');
-      setSessionCookie(req, res, { userId: user.id, tenantId: user.tenant_id, role: 'super_admin' });
+      setSessionCookie(req, res, { userId: user.id, tenantId: user.tenant_id, role: 'super_admin', sv: user.session_version ?? 0 });
       writeAuditLog(user.tenant_id ?? null, user.id, 'auth.sso.ok', 'Polimersoft panelinden süper admin girişi', clientIp(req));
       return res.redirect(302, '/super-admin');
     } catch {
@@ -595,7 +680,7 @@ export function registerRoutes(app: Express): void {
     if (!(await checkCaptcha(req))) return fail(res, 400, 'Güvenlik doğrulaması hatalı.');
 
     const user = db.prepare('SELECT * FROM users WHERE username = ?').get(cleanString(username, 60)) as
-      | { id: string; tenant_id: string; username: string; password: string; role: SessionPayload['role']; is_active: number; email_verified: number }
+      | { id: string; tenant_id: string; username: string; password: string; email: string | null; role: SessionPayload['role']; is_active: number; email_verified: number; must_change_password?: number; session_version?: number }
       | undefined;
     if (!user || !bcrypt.compareSync(String(password || ''), user.password)) {
       writeAuditLog(user?.tenant_id ?? null, user?.id ?? null, 'auth.login.fail', `Başarısız giriş: ${String(username || '').slice(0, 60)}`, clientIp(req));
@@ -610,10 +695,15 @@ export function registerRoutes(app: Express): void {
       if (!active) return fail(res, 403, 'Lisans süreniz doldu. Yenilemek için info@polimersoft.com ile iletişime geçin.', 'LICENSE_EXPIRED');
     }
 
-    const payload: SessionPayload = { userId: user.id, tenantId: user.tenant_id, role: user.role };
+    const payload: SessionPayload = { userId: user.id, tenantId: user.tenant_id, role: user.role, sv: user.session_version ?? 0 };
     setSessionCookie(req, res, payload);
     writeAuditLog(user.tenant_id, user.id, 'auth.login.ok', `Giriş: ${user.username}`, clientIp(req));
-    res.json({ success: true, role: user.role });
+    res.json({
+      success: true,
+      role: user.role,
+      mustChangePassword: Boolean(user.must_change_password),
+      impersonation: null,
+    });
   });
 
   app.post('/api/auth/logout', (_req, res) => {
@@ -621,10 +711,40 @@ export function registerRoutes(app: Express): void {
     res.json({ success: true });
   });
 
+  app.post('/api/auth/change-password', requireAuth, (req, res) => {
+    const { session, user } = req as Authed;
+    if (session.imp) return fail(res, 403, 'Impersonation oturumunda şifre değiştirilemez.');
+    const currentPassword = typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
+    const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+    if (newPassword.length < 8) return fail(res, 400, 'Yeni şifre en az 8 karakter olmalıdır.');
+    if (currentPassword && !bcrypt.compareSync(currentPassword, user.password)) {
+      return fail(res, 400, 'Mevcut şifre hatalı.');
+    }
+    if (!user.must_change_password && !currentPassword) {
+      return fail(res, 400, 'Mevcut şifrenizi girmeniz gerekiyor.');
+    }
+    const nextSv = (user.session_version ?? 0) + 1;
+    const hash = bcrypt.hashSync(newPassword, 10);
+    db.prepare('UPDATE users SET password = ?, must_change_password = 0, session_version = ? WHERE id = ?').run(
+      hash,
+      nextSv,
+      user.id,
+    );
+    const payload: SessionPayload = {
+      userId: user.id,
+      tenantId: user.tenant_id || session.tenantId,
+      role: user.role,
+      sv: nextSv,
+    };
+    setSessionCookie(req, res, payload);
+    writeAuditLog(user.tenant_id, user.id, 'auth.password.change', 'Şifre değiştirildi', clientIp(req));
+    res.json({ success: true, mustChangePassword: false });
+  });
+
   app.get('/api/auth/me', requireAuth, (req, res) => {
     const { session } = req as Authed;
     const user = db
-      .prepare('SELECT id, username, email, role, tenant_id, is_active, created_at FROM users WHERE id = ?')
+      .prepare('SELECT id, username, email, role, tenant_id, is_active, must_change_password, created_at FROM users WHERE id = ?')
       .get(session.userId) as Record<string, unknown> | undefined;
     if (!user) return fail(res, 401, 'Oturum geçersiz.');
     const tenant = db.prepare('SELECT id, name, google_review_url, avg_basket, referral_reward FROM tenants WHERE id = ?').get(session.tenantId) as
@@ -632,8 +752,21 @@ export function registerRoutes(app: Express): void {
       | undefined;
     const status = licenseStatus(session.tenantId);
     const access = getLicenseAccess(session.tenantId);
+    const impersonation = session.imp
+      ? {
+          adminId: session.imp.adminId,
+          adminEmail: session.imp.adminEmail,
+          targetName: tenant?.name || String(user.username || ''),
+          targetEmail: String(user.email || ''),
+          expiresAt: new Date(session.imp.exp).toISOString(),
+        }
+      : null;
     res.json({
-      user: { ...user, email_verified: true },
+      user: {
+        ...user,
+        email_verified: true,
+        must_change_password: session.imp ? 0 : user.must_change_password,
+      },
       tenant,
       license: status,
       plan: access.plan,
@@ -641,7 +774,45 @@ export function registerRoutes(app: Express): void {
       limits: access.limits,
       hasFullAccess: access.hasFullAccess,
       temp_full_access_until: access.temp_full_access_until,
+      mustChangePassword: session.imp ? false : Boolean(user.must_change_password),
+      impersonation,
     });
+  });
+
+  app.post('/api/impersonation/stop', requireAuth, (req, res) => {
+    const { session } = req as Authed;
+    if (!session.imp) return fail(res, 400, 'Aktif impersonation oturumu yok.');
+    if (session.imp.exp <= Date.now()) return fail(res, 401, 'Impersonation süresi doldu.');
+    const admin = db
+      .prepare('SELECT id, tenant_id, username, email, role, is_active, session_version FROM users WHERE id = ?')
+      .get(session.imp.adminId) as
+      | { id: string; tenant_id: string | null; username: string; email: string | null; role: SessionPayload['role']; is_active: number; session_version: number }
+      | undefined;
+    if (!admin || !admin.is_active || admin.role !== 'super_admin') {
+      return fail(res, 401, 'Yönetici hesabı bulunamadı veya pasif.');
+    }
+    const target = db.prepare('SELECT id, username, email FROM users WHERE id = ?').get(session.userId) as
+      | { id: string; username: string; email: string | null }
+      | undefined;
+    setSessionCookie(req, res, {
+      userId: admin.id,
+      tenantId: admin.tenant_id || 'platform',
+      role: 'super_admin',
+      sv: admin.session_version ?? 0,
+    });
+    writeAdminAuditLog({
+      actorId: admin.id,
+      actorEmail: admin.email || admin.username,
+      targetId: session.userId,
+      action: 'impersonation.stop',
+      details: {
+        tenant_id: session.tenantId,
+        target_username: target?.username || null,
+        target_email: target?.email || null,
+        admin_email: admin.email || admin.username,
+      },
+    });
+    res.json({ ok: true, redirect: '/super-admin' });
   });
 
   // ---------- ACCOUNT (self-service termination) ----------
@@ -1509,6 +1680,209 @@ export function registerRoutes(app: Express): void {
   });
 
   // ---------- SUPER ADMIN ----------
+
+  const findTargetById = (id: string) =>
+    db
+      .prepare(
+        "SELECT id, tenant_id, username, email, role, session_version, must_change_password, is_active FROM users WHERE id = ?",
+      )
+      .get(id) as TargetUser | undefined;
+
+  const findTenantOwner = (tenantId: string) => {
+    const owner = db
+      .prepare(
+        "SELECT id, tenant_id, username, email, role, session_version, must_change_password, is_active FROM users WHERE tenant_id = ? AND role = 'owner' ORDER BY created_at ASC LIMIT 1",
+      )
+      .get(tenantId) as TargetUser | undefined;
+    if (owner) return owner;
+    return db
+      .prepare(
+        'SELECT id, tenant_id, username, email, role, session_version, must_change_password, is_active FROM users WHERE tenant_id = ? ORDER BY created_at ASC LIMIT 1',
+      )
+      .get(tenantId) as TargetUser | undefined;
+  };
+
+  const isProtectedTarget = (target: TargetUser) =>
+    target.role === 'super_admin' || target.tenant_id === 'platform';
+
+  const performResetPassword = async (req: Request, res: Response, target: TargetUser | undefined) => {
+    if (!target) return fail(res, 404, 'Kullanıcı bulunamadı.');
+    if (isProtectedTarget(target)) return fail(res, 403, 'Süper admin hesabı için bu işlem yapılamaz.');
+    const admin = (req as Authed).user;
+
+    const manual = typeof req.body?.password === 'string' ? req.body.password.trim() : '';
+    if (manual && manual.length < 8) return fail(res, 400, 'Şifre en az 8 karakter olmalıdır.');
+    if (manual.length > 200) return fail(res, 400, 'Şifre çok uzun.');
+    const password = manual || generateStrongPassword(14);
+    const mustChange =
+      req.body?.mustChangePassword === false || req.body?.mustChangePassword === 0 || req.body?.mustChangePassword === 'false'
+        ? 0
+        : 1;
+    const wantEmail = req.body?.sendEmail === true;
+
+    const hash = bcrypt.hashSync(password, 10);
+    db.prepare(
+      'UPDATE users SET password = ?, must_change_password = ?, session_version = session_version + 1 WHERE id = ?',
+    ).run(hash, mustChange, target.id);
+
+    let emailSent = false;
+    let emailDetail = '';
+    if (wantEmail) {
+      const site = getSiteSettings();
+      if (!target.email) {
+        emailDetail = 'Kullanıcının e-posta adresi yok';
+      } else if (!site.smtp_host || !site.smtp_user) {
+        emailDetail = 'SMTP yapılandırması eksik';
+      } else {
+        const subject = 'Polimersoft Doğum Günü — Şifre Sıfırlama';
+        const changeNote =
+          mustChange === 1
+            ? 'Güvenliğiniz için ilk girişte şifrenizi değiştirmeniz gerekiyor.'
+            : 'Girişten sonra şifrenizi dilediğiniz zaman değiştirebilirsiniz.';
+        const text = [
+          `Merhaba ${target.username},`,
+          '',
+          'Polimersoft Doğum Günü hesabınızın şifresi sıfırlandı.',
+          '',
+          `Giriş adresi: ${LOGIN_URL}`,
+          `Kullanıcı adı: ${target.username}`,
+          `Geçici şifre: ${password}`,
+          '',
+          changeNote,
+          '',
+          'E-postayı gelen kutunuzda göremiyorsanız spam / gereksiz klasörünü kontrol etmeyi unutmayın. Gönderen adresini güvenli listeye ekleyebilirsiniz.',
+        ].join('\n');
+        const html = `<p>Merhaba <b>${escapeHtmlText(target.username)}</b>,</p>
+<p>Polimersoft Doğum Günü hesabınızın şifresi sıfırlandı.</p>
+<p>Giriş adresi: <a href="${LOGIN_URL}">${LOGIN_URL}</a><br/>Kullanıcı adı: <b>${escapeHtmlText(target.username)}</b><br/>Geçici şifre: <b style="font-size:18px;font-family:monospace">${escapeHtmlText(password)}</b></p>
+<p>${escapeHtmlText(changeNote)}</p>
+<p style="font-size:12px;color:#64748b">E-postayı gelen kutunuzda göremiyorsanız spam / gereksiz klasörünü kontrol etmeyi unutmayın. Gönderen adresini güvenli listeye ekleyebilirsiniz.</p>`;
+        const result = await sendEmail(
+          {
+            host: site.smtp_host,
+            port: site.smtp_port,
+            user: site.smtp_user,
+            pass: decryptSecret(site.smtp_pass),
+            from: site.smtp_from,
+            secure: site.smtp_secure === 'true',
+          },
+          target.email,
+          subject,
+          text,
+          html,
+        );
+        emailSent = result.success;
+        emailDetail = result.detail;
+        if (!result.success) console.error('[Super] şifre sıfırlama e-postası gönderilemedi:', result.detail);
+      }
+    }
+
+    writeAdminAuditLog({
+      actorId: admin.id,
+      actorEmail: admin.email || admin.username,
+      targetId: target.id,
+      action: 'password.reset',
+      details: {
+        tenant_id: target.tenant_id,
+        username: target.username,
+        target_email: target.email,
+        must_change_password: mustChange,
+        generated: !manual,
+        email_requested: wantEmail,
+        email_sent: emailSent,
+        email_detail: emailDetail || null,
+      },
+    });
+    writeAuditLog(
+      target.tenant_id,
+      admin.id,
+      'password.reset',
+      `Şifre sıfırlandı: ${target.username} (süper admin: ${admin.username})`,
+      clientIp(req),
+    );
+
+    res.json({
+      ok: true,
+      password,
+      mustChangePassword: Boolean(mustChange),
+      emailSent,
+      emailDetail,
+      target: { id: target.id, username: target.username, email: target.email, tenantId: target.tenant_id },
+    });
+  };
+
+  const performImpersonate = (req: Request, res: Response, target: TargetUser | undefined) => {
+    if (!target) return fail(res, 404, 'Kullanıcı bulunamadı.');
+    if (isProtectedTarget(target)) return fail(res, 403, 'Süper admin hesabı için bu işlem yapılamaz.');
+    if (!target.is_active) return fail(res, 403, 'Kullanıcı hesabı pasif.');
+    const admin = (req as Authed).user;
+    const expiresAtMs = Date.now() + 60 * 60 * 1000;
+    const adminEmail = admin.email || admin.username;
+    const payload: SessionPayload = {
+      userId: target.id,
+      tenantId: target.tenant_id || '',
+      role: target.role,
+      sv: target.session_version ?? 0,
+      imp: { adminId: admin.id, adminEmail, exp: expiresAtMs },
+    };
+    setSessionCookie(req, res, payload, { maxAgeMs: 60 * 60 * 1000 });
+    const tenant = db.prepare('SELECT id, name FROM tenants WHERE id = ?').get(target.tenant_id) as
+      | { id: string; name: string }
+      | undefined;
+    const targetName = tenant?.name || target.username;
+    writeAdminAuditLog({
+      actorId: admin.id,
+      actorEmail: adminEmail,
+      targetId: target.id,
+      action: 'impersonation.start',
+      details: {
+        tenant_id: target.tenant_id,
+        target_username: target.username,
+        target_email: target.email,
+        target_name: targetName,
+        expires_at: new Date(expiresAtMs).toISOString(),
+      },
+    });
+    writeAuditLog(
+      target.tenant_id,
+      admin.id,
+      'impersonation.start',
+      `Süper admin kullanıcı olarak giriş yaptı: ${target.username} (yönetici: ${admin.username})`,
+      clientIp(req),
+    );
+    res.json({
+      ok: true,
+      impersonation: {
+        adminId: admin.id,
+        adminEmail,
+        targetName,
+        targetEmail: target.email || '',
+        expiresAt: new Date(expiresAtMs).toISOString(),
+      },
+    });
+  };
+
+  app.post('/api/super/users/:id/reset-password', requireSuper, async (req, res) => {
+    await performResetPassword(req, res, findTargetById(req.params.id));
+  });
+
+  app.post('/api/super/users/:id/impersonate', requireSuper, (req, res) => {
+    performImpersonate(req, res, findTargetById(req.params.id));
+  });
+
+  app.post('/api/super/tenants/:id/users/:userId/reset-password', requireSuper, async (req, res) => {
+    const target = findTargetById(req.params.userId);
+    if (target && target.tenant_id !== req.params.id) return fail(res, 404, 'Kullanıcı bulunamadı.');
+    await performResetPassword(req, res, target);
+  });
+
+  app.post('/api/super/tenants/:id/reset-password', requireSuper, async (req, res) => {
+    await performResetPassword(req, res, findTenantOwner(req.params.id));
+  });
+
+  app.post('/api/super/tenants/:id/impersonate', requireSuper, (req, res) => {
+    performImpersonate(req, res, findTenantOwner(req.params.id));
+  });
 
   app.get('/api/super/tenants', requireSuper, (_req, res) => {
     const rows = db

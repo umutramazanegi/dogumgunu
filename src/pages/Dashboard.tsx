@@ -47,6 +47,7 @@ export function Dashboard() {
   const [editingChannel, setEditingChannel] = useState<ChannelSetting | null>(null);
   const [showTemplate, setShowTemplate] = useState(false);
   const [now, setNow] = useState(Date.now());
+  const [stopping, setStopping] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const notify = (text: string, type: 'ok' | 'err' = 'ok') => {
@@ -58,6 +59,10 @@ export function Dashboard() {
     try {
       const meRes = await api.get<Me>('/auth/me');
       setMe(meRes);
+      if (meRes.mustChangePassword) {
+        setLoading(false);
+        return;
+      }
       const [c, tpl, ch, cp, lg, st, td] = await Promise.all([
         api.get<Contact[]>('/contacts'),
         api.get<Template[]>('/templates'),
@@ -91,6 +96,33 @@ export function Dashboard() {
     const id = setInterval(() => setNow(Date.now()), 30000);
     return () => clearInterval(id);
   }, []);
+
+  useEffect(() => {
+    if (!me?.impersonation) return;
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [me?.impersonation]);
+
+  const impersonation = me?.impersonation || null;
+  const impExpiresMs = impersonation ? new Date(impersonation.expiresAt).getTime() : 0;
+  const impRemainingMs = Math.max(0, impExpiresMs - now);
+  const impRemainingMin = Math.ceil(impRemainingMs / 60000);
+
+  const stopImpersonation = async () => {
+    setStopping(true);
+    try {
+      const res = await api.post<{ ok: boolean; redirect?: string }>('/impersonation/stop');
+      window.location.assign(res.redirect || '/super-admin');
+    } catch (err) {
+      const e = err as Error & { status?: number };
+      if (e.status === 401) {
+        window.location.assign('/login');
+        return;
+      }
+      notify(e.message, 'err');
+      setStopping(false);
+    }
+  };
 
   const features = me?.features;
   const planKey = me?.plan || 'trial';
@@ -168,6 +200,19 @@ export function Dashboard() {
     return <div className="flex min-h-screen items-center justify-center text-sm text-slate-500">{t('common.loading')}</div>;
   }
 
+  if (me?.mustChangePassword) {
+    return (
+      <SetPasswordScreen
+        username={me.user.username}
+        onDone={async () => {
+          setLoading(true);
+          await loadAll();
+        }}
+        onLogout={logout}
+      />
+    );
+  }
+
   return (
     <div className="min-h-screen bg-slate-50">
       {toast && (
@@ -176,27 +221,55 @@ export function Dashboard() {
         </div>
       )}
 
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white">
-        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6">
-          <div className="flex items-center gap-2.5">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-600 text-white"><Cake className="h-5 w-5" /></span>
-            <div>
-              <p className="text-sm font-extrabold leading-none text-slate-900">{me?.tenant?.name || 'İşletmem'}</p>
-              <p className="mt-1 text-[11px] text-slate-500">{t(`plan.${planKey}`)} · {me?.license.daysLeft ?? 0} {t('pricing.day')}</p>
+      <div className="sticky top-0 z-40">
+        {impersonation && (
+          <div className="border-b border-amber-300 bg-gradient-to-r from-amber-400 via-orange-400 to-amber-400 text-slate-950 shadow-sm">
+            <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-4 py-2.5 sm:px-6">
+              <div className="flex min-w-0 items-center gap-2 text-xs sm:text-sm">
+                <ShieldCheck className="h-4 w-4 shrink-0" />
+                <p className="font-bold">
+                  Süper Admin olarak{' '}
+                  <span className="underline decoration-2 underline-offset-2">{impersonation.targetName || impersonation.targetEmail}</span>{' '}
+                  hesabını görüntülüyorsunuz.
+                  <span className="ml-2 font-medium opacity-80">
+                    ({impersonation.adminEmail}
+                    {impRemainingMs > 0 ? ` · ${impRemainingMin} dk kaldı` : ' · süre doldu'})
+                  </span>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={stopImpersonation}
+                disabled={stopping}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <LogOut className="h-3.5 w-3.5" /> {stopping ? 'Dönülüyor…' : 'Süper Admin Paneline Dön'}
+              </button>
             </div>
           </div>
-          <div className="flex items-center gap-2">
-            {tempActive && (
-              <span className="hidden items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold text-amber-700 sm:inline-flex">
-                <Sparkles className="h-3 w-3" /> VIP Demo
-              </span>
-            )}
-            {me?.license.state === 'expiring' && <Badge tone="amber">Lisans bitiyor</Badge>}
-            <LanguageSwitcher />
-            <Button variant="ghost" size="sm" onClick={logout}><LogOut className="h-4 w-4" /> {t('common.logout')}</Button>
+        )}
+        <header className="border-b border-slate-200 bg-white">
+          <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6">
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-600 text-white"><Cake className="h-5 w-5" /></span>
+              <div>
+                <p className="text-sm font-extrabold leading-none text-slate-900">{me?.tenant?.name || 'İşletmem'}</p>
+                <p className="mt-1 text-[11px] text-slate-500">{t(`plan.${planKey}`)} · {me?.license.daysLeft ?? 0} {t('pricing.day')}</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              {tempActive && (
+                <span className="hidden items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold text-amber-700 sm:inline-flex">
+                  <Sparkles className="h-3 w-3" /> VIP Demo
+                </span>
+              )}
+              {me?.license.state === 'expiring' && <Badge tone="amber">Lisans bitiyor</Badge>}
+              <LanguageSwitcher />
+              <Button variant="ghost" size="sm" onClick={logout}><LogOut className="h-4 w-4" /> {t('common.logout')}</Button>
+            </div>
           </div>
-        </div>
-      </header>
+        </header>
+      </div>
 
       <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
         {tempActive && (
@@ -979,5 +1052,93 @@ function AccountDangerZone({ role, notify }: { role?: string; notify: (m: string
         </div>
       </Modal>
     </Card>
+  );
+}
+
+function SetPasswordScreen({ username, onDone, onLogout }: { username?: string; onDone: () => Promise<void>; onLogout: () => void }) {
+  const [next, setNext] = useState('');
+  const [confirmPw, setConfirmPw] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    if (next.length < 8) {
+      setError('Yeni şifre en az 8 karakter olmalıdır.');
+      return;
+    }
+    if (next !== confirmPw) {
+      setError('Şifreler eşleşmiyor.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await api.post('/auth/change-password', { newPassword: next });
+      await onDone();
+    } catch (err) {
+      const e2 = err as Error & { status?: number };
+      if (e2.status === 401) {
+        window.location.assign('/login');
+        return;
+      }
+      setError(e2.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-slate-100 via-white to-brand-50 px-4 py-10">
+      <Card className="w-full max-w-md p-6 sm:p-8">
+        <span className="mb-4 inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-50 text-brand-600">
+          <ShieldCheck className="h-6 w-6" />
+        </span>
+        <h1 className="text-2xl font-extrabold tracking-tight text-slate-900">Yeni Şifreni Belirle</h1>
+        <p className="mt-1.5 text-sm leading-relaxed text-slate-500">
+          {username ? (
+            <>
+              <b className="text-slate-700">{username}</b> hesabı için geçici bir şifreyle giriş yaptınız.{' '}
+            </>
+          ) : (
+            'Geçici bir şifreyle giriş yaptınız. '
+          )}
+          Güvenliğiniz için devam etmeden önce yeni bir şifre belirlemeniz gerekiyor.
+        </p>
+        <form onSubmit={submit} className="mt-6 space-y-4">
+          <div>
+            <Label>Yeni şifre</Label>
+            <Input
+              type="password"
+              autoComplete="new-password"
+              value={next}
+              onChange={(e) => setNext(e.target.value)}
+              required
+              minLength={8}
+              placeholder="En az 8 karakter"
+            />
+          </div>
+          <div>
+            <Label>Yeni şifre (tekrar)</Label>
+            <Input
+              type="password"
+              autoComplete="new-password"
+              value={confirmPw}
+              onChange={(e) => setConfirmPw(e.target.value)}
+              required
+              minLength={8}
+              placeholder="Şifreyi tekrar yazın"
+            />
+          </div>
+          {error && <p className="rounded-lg bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">{error}</p>}
+          <Button type="submit" full size="lg" disabled={busy}>
+            {busy ? 'Kaydediliyor…' : 'Şifreyi Kaydet'}
+          </Button>
+          <Button type="button" variant="ghost" full onClick={onLogout}>
+            Çıkış yap
+          </Button>
+        </form>
+      </Card>
+    </div>
   );
 }

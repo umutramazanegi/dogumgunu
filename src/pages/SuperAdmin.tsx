@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { BellRing, Cake, CheckCircle2, Clock, Crown, LogOut, RefreshCw, Settings, ShieldCheck, Sparkles, Trash2, Users } from 'lucide-react';
+import { BellRing, Cake, CheckCircle2, Clock, Copy, Crown, KeyRound, LogOut, Mail, MessageCircle, RefreshCw, Settings, ShieldCheck, Sparkles, Trash2, UserCheck, Users } from 'lucide-react';
 import { api, type Me, type SuperTenant, type UpgradeRequest } from '../lib/api';
 import { navigate } from '../lib/router';
 import { Badge, Button, Card, Input, Label, Modal, Select, Textarea, cn } from '../components/ui';
@@ -33,6 +33,8 @@ export function SuperAdmin() {
   const [licenseModal, setLicenseModal] = useState<SuperTenant | null>(null);
   const [extraModal, setExtraModal] = useState<SuperTenant | null>(null);
   const [tempModal, setTempModal] = useState<SuperTenant | null>(null);
+  const [resetModal, setResetModal] = useState<SuperTenant | null>(null);
+  const [impersonating, setImpersonating] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
   const [toast, setToast] = useState('');
   const [settings, setSettings] = useState<Record<string, string>>({});
@@ -115,6 +117,18 @@ export function SuperAdmin() {
     } catch (e) { notify((e as Error).message); }
   };
 
+  const impersonate = async (t: SuperTenant) => {
+    if (!confirm(`${t.name} hesabına kullanıcı olarak giriş yapılacak. 1 saat boyunca müşteri panelini süper admin olarak görüntüleyeceksiniz. Devam edilsin mi?`)) return;
+    setImpersonating(t.id);
+    try {
+      await api.post(`/super/tenants/${t.id}/impersonate`);
+      window.location.assign('/app');
+    } catch (e) {
+      notify((e as Error).message);
+      setImpersonating(null);
+    }
+  };
+
   const toggleMaintenance = async () => {
     const next = settings.maintenance_mode === '1' ? '0' : '1';
     try {
@@ -179,7 +193,7 @@ export function SuperAdmin() {
               Kişi sütunundaki <span className="font-semibold text-emerald-400">+N</span> değeri, paket limitinin üzerine verilen ücretli ek kontenjandır.
             </p>
             <div className="overflow-x-auto rounded-2xl border border-white/10">
-            <table className="w-full min-w-[760px] text-left text-sm">
+            <table className="w-full min-w-[1080px] text-left text-sm">
               <thead className="bg-white/5 text-xs uppercase text-slate-400">
                 <tr><th className="px-4 py-3">İşletme</th><th className="px-4 py-3">Sahip</th><th className="px-4 py-3">Kişi</th><th className="px-4 py-3">Paket</th><th className="px-4 py-3">Bitiş</th><th className="px-4 py-3"></th></tr>
               </thead>
@@ -215,6 +229,19 @@ export function SuperAdmin() {
                       </td>
                       <td className="px-4 py-3 text-xs text-slate-400">{t.end_date ? new Date(t.end_date).toLocaleDateString('tr-TR') : '—'}</td>
                       <td className="px-4 py-3 text-right whitespace-nowrap">
+                        <button
+                          onClick={() => setResetModal(t)}
+                          className="mr-2 inline-flex items-center gap-1 rounded-lg border border-sky-400/40 bg-sky-400/10 px-2.5 py-1 text-xs font-semibold text-sky-300 hover:bg-sky-400/20"
+                        >
+                          <KeyRound className="h-3.5 w-3.5" /> Şifre Sıfırla
+                        </button>
+                        <button
+                          onClick={() => impersonate(t)}
+                          disabled={impersonating === t.id}
+                          className="mr-2 inline-flex items-center gap-1 rounded-lg border border-violet-400/40 bg-violet-400/10 px-2.5 py-1 text-xs font-semibold text-violet-300 hover:bg-violet-400/20 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          <UserCheck className="h-3.5 w-3.5" /> {impersonating === t.id ? 'Açılıyor…' : 'Kullanıcı Olarak Giriş Yap'}
+                        </button>
                         {tempActive ? (
                           <button onClick={() => closeTempAccess(t)} className="mr-2 rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 py-1 text-xs font-semibold text-rose-300 hover:bg-rose-500/20">Erken Kapat</button>
                         ) : (
@@ -350,7 +377,235 @@ export function SuperAdmin() {
       <LicenseModal tenant={licenseModal} onClose={() => setLicenseModal(null)} onSaved={() => { setLicenseModal(null); notify('Lisans güncellendi.'); load(); }} />
       <ExtraContactsModal tenant={extraModal} onClose={() => setExtraModal(null)} onSaved={() => { setExtraModal(null); notify('Ek kişi kontenjanı güncellendi.'); load(); }} />
       <TempAccessModal tenant={tempModal} onClose={() => setTempModal(null)} onSaved={() => { setTempModal(null); notify('VIP demo açıldı.'); load(); }} />
+      <ResetPasswordModal tenant={resetModal} onClose={() => setResetModal(null)} onReset={() => load()} />
     </div>
+  );
+}
+
+function generatePassword(): string {
+  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const lower = 'abcdefghijkmnpqrstuvwxyz';
+  const digits = '23456789';
+  const symbols = '!@#$%^&*-_=+?';
+  const all = upper + lower + digits + symbols;
+  const randInt = (max: number) => {
+    const arr = new Uint32Array(1);
+    crypto.getRandomValues(arr);
+    return arr[0] % max;
+  };
+  const pick = (s: string) => s[randInt(s.length)];
+  const chars = [pick(upper), pick(lower), pick(digits), pick(symbols)];
+  while (chars.length < 14) chars.push(pick(all));
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = randInt(i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+  return chars.join('');
+}
+
+function ResetPasswordModal({ tenant, onClose, onReset }: { tenant: SuperTenant | null; onClose: () => void; onReset: () => void }) {
+  const [password, setPassword] = useState('');
+  const [phone, setPhone] = useState('');
+  const [forceChange, setForceChange] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [sendingEmail, setSendingEmail] = useState(false);
+  const [error, setError] = useState('');
+  const [copied, setCopied] = useState(false);
+  const [result, setResult] = useState<{ password: string; message: string; emailSent?: boolean; emailDetail?: string } | null>(null);
+
+  useEffect(() => {
+    if (tenant) {
+      setPassword('');
+      setPhone('');
+      setForceChange(true);
+      setBusy(false);
+      setSendingEmail(false);
+      setError('');
+      setCopied(false);
+      setResult(null);
+    }
+  }, [tenant]);
+
+  if (!tenant) return null;
+
+  const locked = busy || sendingEmail;
+  const activePassword = result?.password || password;
+  const waMessage = `Merhaba, Polimersoft Doğum Günü hesabınızın şifresi sıfırlandı. Geçici şifreniz: ${activePassword}. İlk girişte şifrenizi değiştirmeniz gerekiyor. Giriş: https://dogumgunu.polimersoft.com`;
+
+  const copyPassword = async () => {
+    if (!activePassword) return;
+    try {
+      await navigator.clipboard.writeText(activePassword);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setError('Panoya kopyalanamadı. Şifreyi elle seçip kopyalayın.');
+    }
+  };
+
+  const submit = async (sendEmailFlag: boolean) => {
+    setError('');
+    const chosen = password.trim();
+    if (chosen && chosen.length < 8) {
+      setError('Şifre en az 8 karakter olmalıdır.');
+      return;
+    }
+    if (sendEmailFlag) setSendingEmail(true);
+    else setBusy(true);
+    try {
+      const res = await api.post<{
+        ok: boolean;
+        password: string;
+        mustChangePassword: boolean;
+        emailSent?: boolean;
+        emailDetail?: string;
+      }>(`/super/tenants/${tenant.id}/reset-password`, {
+        password: chosen || undefined,
+        mustChangePassword: forceChange,
+        sendEmail: sendEmailFlag,
+      });
+      setPassword(res.password);
+      setResult({
+        password: res.password,
+        emailSent: res.emailSent,
+        emailDetail: res.emailDetail,
+        message: sendEmailFlag
+          ? res.emailSent
+            ? 'Şifre sıfırlandı ve yeni şifre e-posta ile gönderildi.'
+            : `Şifre sıfırlandı ancak e-posta gönderilemedi: ${res.emailDetail || 'bilinmeyen hata'}`
+          : 'Şifre sıfırlandı. Aşağıdaki geçici şifreyi kullanıcıya iletebilirsiniz.',
+      });
+      onReset();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+      setSendingEmail(false);
+    }
+  };
+
+  const sendWhatsApp = () => {
+    if (!result?.password) return;
+    const raw = phone.replace(/\D/g, '');
+    if (!raw) {
+      setError('WhatsApp için telefon numarası girin.');
+      return;
+    }
+    const intl = raw.startsWith('0') ? `90${raw.slice(1)}` : raw;
+    window.open(`https://wa.me/${intl}?text=${encodeURIComponent(waMessage)}`, '_blank', 'noopener,noreferrer');
+  };
+
+  return (
+    <Modal open={!!tenant} onClose={() => !locked && onClose()} title={`Şifre Sıfırla · ${tenant.name}`}>
+      <div className="space-y-4">
+        <div className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
+          Sahip: <b>{tenant.owner_username || '—'}</b>
+          {tenant.owner_email ? ` · ${tenant.owner_email}` : ''}
+        </div>
+
+        <div>
+          <Label>Yeni şifre</Label>
+          <div className="flex gap-2">
+            <Input
+              value={password}
+              onChange={(e) => {
+                setPassword(e.target.value);
+                setResult(null);
+                setError('');
+              }}
+              placeholder="Boş bırakırsanız güvenli şifre üretilir"
+              className="font-mono"
+              disabled={locked}
+            />
+            <Button type="button" variant="secondary" size="sm" onClick={copyPassword} disabled={!activePassword || locked} className="shrink-0">
+              <Copy className="h-3.5 w-3.5" /> {copied ? 'Kopyalandı' : 'Kopyala'}
+            </Button>
+          </div>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            className="mt-2"
+            onClick={() => {
+              setPassword(generatePassword());
+              setResult(null);
+              setError('');
+            }}
+            disabled={locked}
+          >
+            <Sparkles className="h-3.5 w-3.5" /> Otomatik Güvenli Şifre Oluştur
+          </Button>
+          <p className="mt-1.5 text-[11px] leading-relaxed text-slate-400">
+            En az 12 karakter; 0/O/o/l/I/1 benzeri karakterler kullanılmaz. Büyük harf, küçük harf, rakam ve sembol garantilidir.
+          </p>
+        </div>
+
+        <div>
+          <Label>Telefon (WhatsApp)</Label>
+          <Input
+            value={phone}
+            onChange={(e) => setPhone(e.target.value)}
+            placeholder="905XXXXXXXXX"
+            inputMode="tel"
+            disabled={locked}
+          />
+          <p className="mt-1 text-[11px] text-slate-400">Ülke koduyla girin (ör. 905XXXXXXXXX).</p>
+        </div>
+
+        <label className="flex items-start gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs leading-relaxed text-slate-700">
+          <input
+            type="checkbox"
+            checked={forceChange}
+            onChange={(e) => setForceChange(e.target.checked)}
+            className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 accent-brand-500"
+          />
+          <span>
+            <b>İlk girişte şifresini değiştirmeye zorla</b>
+            <br />
+            <span className="text-slate-500">Kullanıcı giriş yaptığında önce yeni şifre belirlemek zorunda kalır.</span>
+          </span>
+        </label>
+
+        {error && <p className="rounded-lg bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">{error}</p>}
+
+        {result && (
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3">
+            <div className="flex items-start gap-2 text-xs font-semibold text-emerald-800">
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{result.message}</span>
+            </div>
+            <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-white px-3 py-2">
+              <code className="select-all break-all font-mono text-sm font-bold text-slate-900">{result.password}</code>
+              <button type="button" onClick={copyPassword} className="shrink-0 rounded-lg p-1.5 text-slate-500 hover:bg-slate-100" title="Kopyala">
+                <Copy className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className="grid gap-2 sm:grid-cols-2">
+          <Button type="button" variant="success" onClick={() => submit(false)} disabled={locked}>
+            <KeyRound className="h-4 w-4" /> {busy ? 'Sıfırlanıyor…' : result ? 'Yeniden Sıfırla' : 'Şifreyi Sıfırla'}
+          </Button>
+          <Button type="button" variant="secondary" onClick={() => submit(true)} disabled={locked}>
+            <Mail className="h-4 w-4" /> {sendingEmail ? 'Gönderiliyor…' : 'E-posta ile Gönder'}
+          </Button>
+        </div>
+
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <Button type="button" variant="success" onClick={sendWhatsApp} disabled={!result?.password || locked} className="flex-1">
+            <MessageCircle className="h-4 w-4" /> WhatsApp&apos;tan Gönder
+          </Button>
+          <Button type="button" variant="ghost" onClick={onClose} disabled={locked} className="sm:w-28">
+            Kapat
+          </Button>
+        </div>
+
+        <p className="text-[11px] leading-relaxed text-slate-400">
+          Şifre düz metin olarak saklanmaz. Sıfırlama, kullanıcının mevcut oturumlarını geçersiz kılar. WhatsApp butonu yalnızca sıfırlama tamamlandıktan sonra kullanılabilir.
+        </p>
+      </div>
+    </Modal>
   );
 }
 

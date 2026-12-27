@@ -69,10 +69,10 @@ export function Login() {
     setBusy(true);
     try {
       if (mode === 'login') {
-        const res = await api.post<{ role: string }>('/auth/login', {
+        const res = await api.post<{ role: string; mustChangePassword?: boolean }>('/auth/login', {
           username, password, captchaId, captcha: captchaAnswer, turnstileToken: captchaToken,
         });
-        navigate(res.role === 'super_admin' ? '/super-admin' : '/app');
+        navigate(res.role === 'super_admin' && !res.mustChangePassword ? '/super-admin' : '/app');
       } else {
         if (!kvkk) {
           setError("KVKK Aydınlatma Metni'ni okuduğunuzu işaretlemeniz gerekir.");

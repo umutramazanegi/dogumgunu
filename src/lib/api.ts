@@ -1,7 +1,15 @@
 import type { PlanFeatures } from '../shared/plans';
 
+export interface ImpersonationInfo {
+  adminId?: string;
+  adminEmail: string;
+  targetName: string;
+  targetEmail: string;
+  expiresAt: string;
+}
+
 export interface Me {
-  user: { id: string; username: string; email: string | null; role: string; tenant_id: string };
+  user: { id: string; username: string; email: string | null; role: string; tenant_id: string; must_change_password?: number };
   tenant: { id: string; name: string; google_review_url?: string | null; avg_basket?: number; referral_reward?: string | null } | null;
   license: { state: 'active' | 'expiring' | 'expired' | 'none'; daysLeft: number | null; license: { plan: string; end_date: string } | null };
   plan: string;
@@ -9,6 +17,8 @@ export interface Me {
   limits: { base: number | null; extra: number; total: number | null };
   hasFullAccess?: boolean;
   temp_full_access_until?: string | null;
+  mustChangePassword?: boolean;
+  impersonation?: ImpersonationInfo | null;
 }
 
 export interface Contact {

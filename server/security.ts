@@ -20,34 +20,69 @@ function appSecret(): string {
 
 export const COOKIE_NAME = 'ps_session';
 
+export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+export const IMPERSONATION_TTL_MS = 60 * 60 * 1000;
+
+export type ImpersonationInfo = {
+  adminId: string;
+  adminEmail: string;
+  exp: number;
+};
+
 export type SessionPayload = {
   userId: string;
   tenantId: string;
   role: 'super_admin' | 'owner' | 'staff';
+  sv?: number;
+  imp?: ImpersonationInfo;
 };
 
 // ---------- JWT + cookie ----------
 
 export function signSession(payload: SessionPayload): string {
+  if (payload.imp) {
+    const remainingSec = Math.max(1, Math.floor((payload.imp.exp - Date.now()) / 1000));
+    return jwt.sign(payload, jwtSecret(), { expiresIn: Math.min(remainingSec, IMPERSONATION_TTL_MS / 1000) });
+  }
   return jwt.sign(payload, jwtSecret(), { expiresIn: '30d' });
 }
 
 export function verifySession(token: string): SessionPayload | null {
   const secret = jwtSecret();
   try {
-    return jwt.verify(token, secret) as SessionPayload;
+    const payload = jwt.verify(token, secret) as SessionPayload;
+    if (!payload || typeof payload.userId !== 'string') return null;
+    if (payload.imp) {
+      const imp = payload.imp;
+      if (
+        typeof imp !== 'object' ||
+        typeof imp.adminId !== 'string' ||
+        typeof imp.adminEmail !== 'string' ||
+        typeof imp.exp !== 'number' ||
+        imp.exp <= Date.now()
+      ) {
+        return null;
+      }
+    }
+    return payload;
   } catch {
     return null;
   }
 }
 
-export function setSessionCookie(req: Request, res: Response, payload: SessionPayload): string {
+export function setSessionCookie(
+  req: Request,
+  res: Response,
+  payload: SessionPayload,
+  opts?: { maxAgeMs?: number },
+): string {
   const token = signSession(payload);
+  const impMaxAge = payload.imp ? Math.max(0, Math.min(payload.imp.exp - Date.now(), IMPERSONATION_TTL_MS)) : SESSION_TTL_MS;
   res.cookie(COOKIE_NAME, token, {
     httpOnly: true,
     secure: req.protocol === 'https' || req.headers['x-forwarded-proto'] === 'https',
     sameSite: 'strict',
-    maxAge: 30 * 24 * 60 * 60 * 1000,
+    maxAge: opts?.maxAgeMs ?? impMaxAge,
     path: '/',
   });
   return token;
