@@ -54,6 +54,9 @@ CREATE TABLE IF NOT EXISTS licenses (
   status TEXT NOT NULL DEFAULT 'active',
   start_date TEXT NOT NULL,
   end_date TEXT NOT NULL,
+  temp_full_access_until TEXT,
+  temp_full_access_granted_by TEXT,
+  temp_full_access_reason TEXT,
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_licenses_tenant ON licenses(tenant_id, status);
@@ -267,6 +270,16 @@ CREATE TABLE IF NOT EXISTS audit_logs (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_audit_tenant ON audit_logs(tenant_id, created_at);
+CREATE TABLE IF NOT EXISTS AdminAuditLogs (
+  id TEXT PRIMARY KEY,
+  actor_id TEXT,
+  actor_email TEXT,
+  target_id TEXT,
+  action TEXT NOT NULL,
+  details TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_admin_audit_created ON AdminAuditLogs(created_at);
 `;
 
 export function writeAuditLog(tenantId: string | null, userId: string | null, action: string, detail: string, ip?: string | null): void {
@@ -274,6 +287,31 @@ export function writeAuditLog(tenantId: string | null, userId: string | null, ac
     getDb()
       .prepare('INSERT INTO audit_logs (id, tenant_id, user_id, action, detail, ip, created_at) VALUES (?,?,?,?,?,?,?)')
       .run(crypto.randomUUID(), tenantId || null, userId || null, action, String(detail || '').slice(0, 800), ip || null, nowIso());
+  } catch {
+    /* log yazımı işlemi engellemez */
+  }
+}
+
+export function writeAdminAuditLog(entry: {
+  actorId?: string | null;
+  actorEmail?: string | null;
+  targetId?: string | null;
+  action: string;
+  details?: string | Record<string, unknown> | null;
+}): void {
+  try {
+    const details = typeof entry.details === 'string' ? entry.details : JSON.stringify(entry.details ?? {});
+    getDb()
+      .prepare('INSERT INTO AdminAuditLogs (id, actor_id, actor_email, target_id, action, details, created_at) VALUES (?,?,?,?,?,?,?)')
+      .run(
+        crypto.randomUUID(),
+        entry.actorId || null,
+        entry.actorEmail || null,
+        entry.targetId || null,
+        entry.action,
+        String(details || '').slice(0, 2000),
+        nowIso(),
+      );
   } catch {
     /* log yazımı işlemi engellemez */
   }
@@ -407,6 +445,10 @@ function migrate(): void {
   ensureColumn('tenants', 'nps_enabled', 'nps_enabled INTEGER NOT NULL DEFAULT 1');
   ensureColumn('campaigns', 'template_id', 'template_id TEXT');
   ensureColumn('upgrade_requests', 'request_type', "request_type TEXT NOT NULL DEFAULT 'upgrade'");
+  // VIP Demo / geçici tam erişim (orijinal plan ve bitiş tarihi değiştirilmez)
+  ensureColumn('licenses', 'temp_full_access_until', 'temp_full_access_until TEXT');
+  ensureColumn('licenses', 'temp_full_access_granted_by', 'temp_full_access_granted_by TEXT');
+  ensureColumn('licenses', 'temp_full_access_reason', 'temp_full_access_reason TEXT');
   // KVKK izin kayıtları
   ensureColumn('users', 'consent_marketing', 'consent_marketing INTEGER NOT NULL DEFAULT 0');
   ensureColumn('users', 'consent_at', 'consent_at TEXT');

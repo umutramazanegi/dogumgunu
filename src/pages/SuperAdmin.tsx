@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { BellRing, Cake, CheckCircle2, Crown, LogOut, RefreshCw, Settings, ShieldCheck, Trash2, Users } from 'lucide-react';
+import { BellRing, Cake, CheckCircle2, Clock, Crown, LogOut, RefreshCw, Settings, ShieldCheck, Sparkles, Trash2, Users } from 'lucide-react';
 import { api, type Me, type SuperTenant, type UpgradeRequest } from '../lib/api';
 import { navigate } from '../lib/router';
 import { Badge, Button, Card, Input, Label, Modal, Select, Textarea, cn } from '../components/ui';
@@ -32,11 +32,18 @@ export function SuperAdmin() {
   const [requests, setRequests] = useState<UpgradeRequest[]>([]);
   const [licenseModal, setLicenseModal] = useState<SuperTenant | null>(null);
   const [extraModal, setExtraModal] = useState<SuperTenant | null>(null);
+  const [tempModal, setTempModal] = useState<SuperTenant | null>(null);
+  const [now, setNow] = useState(Date.now());
   const [toast, setToast] = useState('');
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
 
   const notify = (m: string) => { setToast(m); setTimeout(() => setToast(''), 3500); };
+
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 30000);
+    return () => clearInterval(id);
+  }, []);
 
   const load = async () => {
     try {
@@ -96,6 +103,15 @@ export function SuperAdmin() {
     try {
       await api.put('/super/site-settings', settings);
       notify('Site ayarları kaydedildi.');
+    } catch (e) { notify((e as Error).message); }
+  };
+
+  const closeTempAccess = async (t: SuperTenant) => {
+    if (!confirm(`${t.name} için geçici tam erişim kapatılsın mı? Müşteri kendi paket limitlerine dönecek.`)) return;
+    try {
+      await api.del(`/super/tenants/${t.id}/temp-access`);
+      notify('VIP demo kapatıldı.');
+      load();
     } catch (e) { notify((e as Error).message); }
   };
 
@@ -169,23 +185,48 @@ export function SuperAdmin() {
               </thead>
               <tbody className="divide-y divide-white/5">
                 {tenants.length === 0 && <tr><td colSpan={6} className="px-4 py-8 text-center text-slate-400">Henüz işletme yok.</td></tr>}
-                {tenants.map((t) => (
-                  <tr key={t.id} className="hover:bg-white/5">
-                    <td className="px-4 py-3 font-semibold">{t.name}</td>
-                    <td className="px-4 py-3 text-slate-300">{t.owner_username || '—'}<br /><span className="text-[11px] text-slate-500">{t.owner_email}</span></td>
-                    <td className="px-4 py-3">
-                      <span className="font-semibold">{t.contact_count}</span>
-                      {t.extra_contacts > 0 && <span className="ml-1 text-[11px] text-emerald-400">+{t.extra_contacts}</span>}
-                    </td>
-                    <td className="px-4 py-3">{t.plan ? <Badge tone="brand">{PLANS[t.plan as PlanId] ? t.plan : t.plan}</Badge> : <Badge>yok</Badge>}</td>
-                    <td className="px-4 py-3 text-xs text-slate-400">{t.end_date ? new Date(t.end_date).toLocaleDateString('tr-TR') : '—'}</td>
-                    <td className="px-4 py-3 text-right">
-                      <button onClick={() => setLicenseModal(t)} className="mr-2 rounded-lg bg-brand-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-brand-700">Lisans</button>
-                      <button onClick={() => setExtraModal(t)} className="mr-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20">+Kişi</button>
-                      <button onClick={async () => { if (confirm('İşletme tamamen silinsin mi?')) { await api.del(`/super/tenants/${t.id}`); load(); } }} className="rounded-lg p-1.5 text-rose-400 hover:bg-rose-500/10"><Trash2 className="h-4 w-4" /></button>
-                    </td>
-                  </tr>
-                ))}
+                {tenants.map((t) => {
+                  const tempUntilMs = t.temp_full_access_until ? new Date(t.temp_full_access_until).getTime() : 0;
+                  const tempActive = tempUntilMs > now;
+                  const remainingHours = tempActive ? Math.max(1, Math.ceil((tempUntilMs - now) / 3600000)) : 0;
+                  return (
+                    <tr key={t.id} className={cn('hover:bg-white/5', tempActive && 'bg-emerald-500/5')}>
+                      <td className="px-4 py-3 font-semibold">{t.name}</td>
+                      <td className="px-4 py-3 text-slate-300">{t.owner_username || '—'}<br /><span className="text-[11px] text-slate-500">{t.owner_email}</span></td>
+                      <td className="px-4 py-3">
+                        <span className="font-semibold">{t.contact_count}</span>
+                        {t.extra_contacts > 0 && <span className="ml-1 text-[11px] text-emerald-400">+{t.extra_contacts}</span>}
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {t.plan ? <Badge tone="brand">{PLANS[t.plan as PlanId] ? t.plan : t.plan}</Badge> : <Badge>yok</Badge>}
+                          {tempActive && (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/50 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300">
+                              <Sparkles className="h-3 w-3" /> VIP Demo Aktif ({remainingHours} saat kaldı)
+                            </span>
+                          )}
+                        </div>
+                        {tempActive && t.temp_full_access_until && (
+                          <p className="mt-1 text-[11px] text-emerald-400/80">
+                            Bitiş: {new Date(t.temp_full_access_until).toLocaleString('tr-TR')}
+                            {t.temp_full_access_reason ? ` · ${t.temp_full_access_reason}` : ''}
+                          </p>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-xs text-slate-400">{t.end_date ? new Date(t.end_date).toLocaleDateString('tr-TR') : '—'}</td>
+                      <td className="px-4 py-3 text-right whitespace-nowrap">
+                        {tempActive ? (
+                          <button onClick={() => closeTempAccess(t)} className="mr-2 rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 py-1 text-xs font-semibold text-rose-300 hover:bg-rose-500/20">Erken Kapat</button>
+                        ) : (
+                          <button onClick={() => setTempModal(t)} className="mr-2 inline-flex items-center gap-1 rounded-lg border border-amber-400/40 bg-amber-400/10 px-2.5 py-1 text-xs font-semibold text-amber-300 hover:bg-amber-400/20"><Sparkles className="h-3.5 w-3.5" /> Tüm Özellikleri Aç</button>
+                        )}
+                        <button onClick={() => setLicenseModal(t)} className="mr-2 rounded-lg bg-brand-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-brand-700">Lisans</button>
+                        <button onClick={() => setExtraModal(t)} className="mr-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20">+Kişi</button>
+                        <button onClick={async () => { if (confirm('İşletme tamamen silinsin mi?')) { await api.del(`/super/tenants/${t.id}`); load(); } }} className="rounded-lg p-1.5 text-rose-400 hover:bg-rose-500/10"><Trash2 className="h-4 w-4" /></button>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
             </div>
@@ -308,6 +349,7 @@ export function SuperAdmin() {
 
       <LicenseModal tenant={licenseModal} onClose={() => setLicenseModal(null)} onSaved={() => { setLicenseModal(null); notify('Lisans güncellendi.'); load(); }} />
       <ExtraContactsModal tenant={extraModal} onClose={() => setExtraModal(null)} onSaved={() => { setExtraModal(null); notify('Ek kişi kontenjanı güncellendi.'); load(); }} />
+      <TempAccessModal tenant={tempModal} onClose={() => setTempModal(null)} onSaved={() => { setTempModal(null); notify('VIP demo açıldı.'); load(); }} />
     </div>
   );
 }
@@ -349,6 +391,111 @@ function ExtraContactsModal({ tenant, onClose, onSaved }: { tenant: SuperTenant 
           Aynı pakette kalan müşteriler için cüzi ücretle ek kontenjan verin; bu değer yeni pakete geçilince sıfırlanmaz, siz istediğinizde güncellersiniz.
         </p>
         <Button full onClick={submit} disabled={busy}>{busy ? 'Kaydediliyor…' : 'Kaydet'}</Button>
+      </div>
+    </Modal>
+  );
+}
+
+function TempAccessModal({ tenant, onClose, onSaved }: { tenant: SuperTenant | null; onClose: () => void; onSaved: () => void }) {
+  const PRESETS = [2, 24, 48, 72];
+  const [preset, setPreset] = useState<number | null>(24);
+  const [customHours, setCustomHours] = useState('');
+  const [note, setNote] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (tenant) {
+      setPreset(24);
+      setCustomHours('');
+      setNote('');
+      setError('');
+    }
+  }, [tenant]);
+
+  if (!tenant) return null;
+
+  const effectiveHours = customHours.trim() !== '' ? Number(customHours) : preset;
+  const valid = effectiveHours !== null && Number.isFinite(effectiveHours) && effectiveHours > 0 && effectiveHours <= 2160;
+
+  const submit = async () => {
+    if (!valid) {
+      setError('Geçerli bir süre girin (0 ile 2160 saat arasında).');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      await api.post(`/super/tenants/${tenant.id}/temp-access`, { hours: effectiveHours, note });
+      onSaved();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal open={!!tenant} onClose={onClose} title={`Tüm Özellikleri Aç · ${tenant.name}`}>
+      <div className="space-y-3">
+        <div className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
+          Mevcut paket: <b>{tenant.plan || 'yok'}</b>
+          {tenant.end_date ? ` · Bitiş: ${new Date(tenant.end_date).toLocaleDateString('tr-TR')}` : ''}
+        </div>
+
+        <div>
+          <Label>Hazır süre</Label>
+          <div className="grid grid-cols-4 gap-2">
+            {PRESETS.map((h) => (
+              <button
+                key={h}
+                type="button"
+                onClick={() => { setPreset(h); setCustomHours(''); setError(''); }}
+                className={cn(
+                  'rounded-xl border px-2 py-2 text-xs font-semibold transition-colors',
+                  customHours.trim() === '' && preset === h
+                    ? 'border-brand-500 bg-brand-600 text-white'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50',
+                )}
+              >
+                {h} Saat
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div>
+          <Label>Özel süre (saat)</Label>
+          <div className="relative">
+            <Clock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <Input
+              type="number"
+              min={0.5}
+              max={2160}
+              step={0.5}
+              placeholder="Örn. 6 (en fazla 2160 saat)"
+              className="pl-9"
+              value={customHours}
+              onChange={(e) => { setCustomHours(e.target.value); setError(''); }}
+            />
+          </div>
+          {customHours.trim() !== '' && (
+            <p className="mt-1 text-[11px] text-slate-500">Seçili süre: {valid ? `${effectiveHours} saat` : 'geçersiz'}</p>
+          )}
+        </div>
+
+        <div>
+          <Label>Not (opsiyonel)</Label>
+          <Textarea rows={2} placeholder="Örn. Demo görüşmesi için 48 saat açıldı" value={note} onChange={(e) => setNote(e.target.value)} />
+        </div>
+
+        <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
+          Müşterinin mevcut paketi, bitiş tarihi ve deneme süresi değiştirilmez. Süre boyunca tüm özellikler açık ve tüm sayısal limitler sınırsız olur; süre dolunca otomatik olarak eski paket limitlerine döner.
+        </p>
+
+        {error && <p className="rounded-lg bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">{error}</p>}
+
+        <Button full onClick={submit} disabled={busy || !valid}>{busy ? 'Açılıyor…' : 'Onayla ve Aç'}</Button>
       </div>
     </Modal>
   );

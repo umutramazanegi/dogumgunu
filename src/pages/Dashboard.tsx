@@ -11,6 +11,7 @@ import {
   RefreshCw,
   Send,
   ShieldCheck,
+  Sparkles,
   Ticket,
   Trash2,
   Upload,
@@ -45,6 +46,7 @@ export function Dashboard() {
   const [showAdd, setShowAdd] = useState(false);
   const [editingChannel, setEditingChannel] = useState<ChannelSetting | null>(null);
   const [showTemplate, setShowTemplate] = useState(false);
+  const [now, setNow] = useState(Date.now());
   const fileRef = useRef<HTMLInputElement>(null);
 
   const notify = (text: string, type: 'ok' | 'err' = 'ok') => {
@@ -85,8 +87,24 @@ export function Dashboard() {
     loadAll();
   }, []);
 
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 30000);
+    return () => clearInterval(id);
+  }, []);
+
   const features = me?.features;
   const planKey = me?.plan || 'trial';
+  const tempUntilMs = me?.temp_full_access_until ? new Date(me.temp_full_access_until).getTime() : 0;
+  const tempActive = tempUntilMs > now;
+  const remainingMs = tempActive ? Math.max(0, tempUntilMs - now) : 0;
+  const remainingHours = Math.floor(remainingMs / 3600000);
+  const remainingMinutes = Math.floor((remainingMs % 3600000) / 60000);
+
+  useEffect(() => {
+    if (me?.temp_full_access_until && now >= new Date(me.temp_full_access_until).getTime()) {
+      loadAll();
+    }
+  }, [now, me?.temp_full_access_until]);
 
   const refreshAfter = async () => {
     await loadAll();
@@ -168,6 +186,11 @@ export function Dashboard() {
             </div>
           </div>
           <div className="flex items-center gap-2">
+            {tempActive && (
+              <span className="hidden items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold text-amber-700 sm:inline-flex">
+                <Sparkles className="h-3 w-3" /> VIP Demo
+              </span>
+            )}
             {me?.license.state === 'expiring' && <Badge tone="amber">Lisans bitiyor</Badge>}
             <LanguageSwitcher />
             <Button variant="ghost" size="sm" onClick={logout}><LogOut className="h-4 w-4" /> {t('common.logout')}</Button>
@@ -176,6 +199,23 @@ export function Dashboard() {
       </header>
 
       <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
+        {tempActive && (
+          <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-amber-200 bg-gradient-to-r from-amber-50 via-orange-50 to-amber-50 px-4 py-3 text-amber-900 shadow-sm">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-amber-400/20 text-amber-700">
+              <Sparkles className="h-5 w-5" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-bold">
+                Tüm özellikler sizin için geçici olarak açılmıştır — Kalan süre: {remainingHours} saat {remainingMinutes} dk.
+              </p>
+              <p className="mt-0.5 text-[11px] text-amber-800/80">
+                Süre dolduğunda mevcut paketinizin limitlerine otomatik olarak dönersiniz. Bitiş: {new Date(tempUntilMs).toLocaleString('tr-TR')}
+              </p>
+            </div>
+            <Badge tone="amber">VIP Demo</Badge>
+          </div>
+        )}
+
         {me?.license.state === 'expired' && (
           <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
             Lisans süreniz doldu. Yenilemek için info@polimersoft.com ile iletişime geçin.
@@ -483,8 +523,13 @@ export function Dashboard() {
                   <p className="text-xs text-slate-500">{me?.license.license?.plan ? `${me.license.daysLeft} gün kaldı` : 'Aktif lisans yok'}</p>
                 </div>
               </div>
+              {tempActive && (
+                <p className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800">
+                  VIP Demo aktif: tüm özellikler ve limitler geçici olarak açık. Kalan süre: {remainingHours} saat {remainingMinutes} dk.
+                </p>
+              )}
               <div className="mt-5 grid gap-2 sm:grid-cols-2">
-                {Object.entries(planDef(planKey).features).map(([k, v]) => (
+                {Object.entries(me?.features || planDef(planKey).features).map(([k, v]) => (
                   <div key={k} className="flex items-center gap-2 text-xs text-slate-700">
                     {v ? <Check className="h-4 w-4 text-emerald-600" /> : <X className="h-4 w-4 text-slate-300" />} {k}
                   </div>
@@ -516,7 +561,7 @@ export function Dashboard() {
         )}
       </div>
 
-      <AddContactModal open={showAdd} onClose={() => setShowAdd(false)} maxHint={planDef(planKey).maxContacts} onSaved={async () => { setShowAdd(false); await refreshAfter(); notify('Kişi eklendi.'); }} onError={(m) => notify(m, 'err')} />
+      <AddContactModal open={showAdd} onClose={() => setShowAdd(false)} maxHint={me?.limits.total ?? null} onSaved={async () => { setShowAdd(false); await refreshAfter(); notify('Kişi eklendi.'); }} onError={(m) => notify(m, 'err')} />
       <ChannelModal channel={editingChannel} onClose={() => setEditingChannel(null)} onSaved={async () => { setEditingChannel(null); await refreshAfter(); notify('Kanal kaydedildi.'); }} onError={(m) => notify(m, 'err')} features={features} />
       <TemplateModal open={showTemplate} onClose={() => setShowTemplate(false)} onSaved={async () => { setShowTemplate(false); await refreshAfter(); }} onError={(m) => notify(m, 'err')} />
     </div>

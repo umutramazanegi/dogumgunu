@@ -10,9 +10,7 @@ import {
   getActiveLicense,
   istanbulNow,
   monthDayOf,
-  tenantPlan,
 } from './domain';
-import { planDef } from '../src/shared/plans';
 import { sendEmail, sendTelegram, sendWhatsApp } from './channels';
 
 type ChannelRow = {
@@ -129,8 +127,7 @@ async function deliver(
     coupon_expiry: '',
   };
 
-  const plan = tenantPlan(tenant.id);
-  if (planDef(plan).features.coupon) {
+  if (featureEnabled(tenant.id, 'coupon')) {
     const coupon = pickCoupon(tenant.id);
     if (coupon) {
       vars.coupon_code = coupon.code;

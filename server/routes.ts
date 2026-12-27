@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import type { Express, NextFunction, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
-import { getDb, getSiteSettings, nowIso, setSiteSetting, writeAuditLog } from './db';
+import { getDb, getSiteSettings, nowIso, setSiteSetting, writeAdminAuditLog, writeAuditLog } from './db';
 import {
   cleanString,
   clearSessionCookie,
@@ -27,8 +27,10 @@ import {
   contactLimitBreakdown,
   featureEnabled,
   getActiveLicense,
+  getLicenseAccess,
   licenseStatus,
   monthDayOf,
+  tempFullAccessUntil,
   tenantPlan,
   templateLimit,
   generateCouponCode,
@@ -629,13 +631,16 @@ export function registerRoutes(app: Express): void {
       | { id: string; name: string; google_review_url: string | null; avg_basket: number; referral_reward: string | null }
       | undefined;
     const status = licenseStatus(session.tenantId);
+    const access = getLicenseAccess(session.tenantId);
     res.json({
       user: { ...user, email_verified: true },
       tenant,
       license: status,
-      plan: tenantPlan(session.tenantId),
-      features: planDef(tenantPlan(session.tenantId)).features,
-      limits: contactLimitBreakdown(session.tenantId),
+      plan: access.plan,
+      features: access.features,
+      limits: access.limits,
+      hasFullAccess: access.hasFullAccess,
+      temp_full_access_until: access.temp_full_access_until,
     });
   });
 
@@ -1324,7 +1329,7 @@ export function registerRoutes(app: Express): void {
     const targets = segmentContacts(session.tenantId, segment).filter(
       (c) => Number(c.consent_marketing) === 1 && !c.unsubscribed_at,
     );
-    const limit = planDef(tenantPlan(session.tenantId)).maxContacts;
+    const limit = contactLimit(session.tenantId);
     const ids = db.prepare('INSERT INTO campaigns (id, tenant_id, name, kind, channel, segment, message, target_count, sent_count, created_at) VALUES (?,?,?,?,?,?,?,?,0,?)')
       .run(uuid(), session.tenantId, cleanString(req.body?.name, 120) || 'Kampanya', kind, channel, segment, message, targets.length, nowIso());
     const campaignId = (db.prepare('SELECT id FROM campaigns ORDER BY rowid DESC LIMIT 1').get() as { id: string }).id;
@@ -1398,11 +1403,14 @@ export function registerRoutes(app: Express): void {
   app.get('/api/license', requireAuth, (req, res) => {
     const { session } = req as Authed;
     const status = licenseStatus(session.tenantId);
+    const access = getLicenseAccess(session.tenantId);
     res.json({
       ...status,
-      plan: tenantPlan(session.tenantId),
-      features: planDef(tenantPlan(session.tenantId)).features,
-      limits: contactLimitBreakdown(session.tenantId),
+      plan: access.plan,
+      features: access.features,
+      limits: access.limits,
+      hasFullAccess: access.hasFullAccess,
+      temp_full_access_until: access.temp_full_access_until,
     });
   });
 
@@ -1509,11 +1517,13 @@ export function registerRoutes(app: Express): void {
                 (SELECT u.username FROM users u WHERE u.tenant_id = t.id ORDER BY u.created_at LIMIT 1) AS owner_username,
                 (SELECT COUNT(*) FROM contacts c WHERE c.tenant_id = t.id) AS contact_count,
                 (SELECT l.plan FROM licenses l WHERE l.tenant_id = t.id AND l.status='active' ORDER BY l.end_date DESC LIMIT 1) AS plan,
-                (SELECT l.end_date FROM licenses l WHERE l.tenant_id = t.id AND l.status='active' ORDER BY l.end_date DESC LIMIT 1) AS end_date
+                (SELECT l.end_date FROM licenses l WHERE l.tenant_id = t.id AND l.status='active' ORDER BY l.end_date DESC LIMIT 1) AS end_date,
+                (SELECT l.temp_full_access_granted_by FROM licenses l WHERE l.tenant_id = t.id AND l.temp_full_access_until IS NOT NULL ORDER BY l.temp_full_access_until DESC LIMIT 1) AS temp_full_access_granted_by,
+                (SELECT l.temp_full_access_reason FROM licenses l WHERE l.tenant_id = t.id AND l.temp_full_access_until IS NOT NULL ORDER BY l.temp_full_access_until DESC LIMIT 1) AS temp_full_access_reason
          FROM tenants t WHERE t.id != 'platform' ORDER BY t.created_at DESC`,
       )
-      .all();
-    res.json(rows);
+      .all() as Record<string, unknown>[];
+    res.json(rows.map((row) => ({ ...row, temp_full_access_until: tempFullAccessUntil(String(row.id)) })));
   });
 
   // Grant extra contact slots within the same plan (paid top-up).
@@ -1548,6 +1558,94 @@ export function registerRoutes(app: Express): void {
 
     grantLicense(tenantId, plan, mode);
     writeAuditLog(tenantId, null, 'license.change', `Lisans: ${plan} (${mode})`, clientIp(req));
+    res.json({ success: true });
+  });
+
+  // VIP Demo / geçici tam erişim: orijinal plan, bitiş tarihi ve paket limitleri değişmez.
+  app.post('/api/super/tenants/:id/temp-access', requireSuper, (req, res) => {
+    const { session } = req as Authed;
+    const tenantId = req.params.id;
+    if (tenantId === 'platform') return fail(res, 400, 'Platform hesabı için geçici erişim verilemez.');
+    const tenant = db.prepare('SELECT id, name FROM tenants WHERE id = ?').get(tenantId) as { id: string; name: string } | undefined;
+    if (!tenant) return fail(res, 404, 'İşletme bulunamadı.');
+
+    let durationMinutes: number | null = null;
+    const hoursRaw = req.body?.hours;
+    const minutesRaw = req.body?.minutes;
+    if (hoursRaw !== undefined && hoursRaw !== null && hoursRaw !== '') {
+      const hours = Number(hoursRaw);
+      if (Number.isFinite(hours) && hours > 0) durationMinutes = Math.round(hours * 60);
+    } else if (minutesRaw !== undefined && minutesRaw !== null && minutesRaw !== '') {
+      const minutes = Number(minutesRaw);
+      if (Number.isFinite(minutes) && minutes > 0) durationMinutes = Math.round(minutes);
+    }
+    if (!durationMinutes || durationMinutes < 1) {
+      return fail(res, 400, 'Geçerli bir süre girin (saat veya dakika).');
+    }
+    if (durationMinutes > 60 * 24 * 90) {
+      return fail(res, 400, 'En fazla 90 gün (2160 saat) geçici erişim verilebilir.');
+    }
+    const note = cleanString(req.body?.note, 500);
+
+    const target = db
+      .prepare(
+        `SELECT id FROM licenses WHERE tenant_id = ?
+         ORDER BY CASE WHEN status = 'active' THEN 0 ELSE 1 END, end_date DESC LIMIT 1`,
+      )
+      .get(tenantId) as { id: string } | undefined;
+    if (!target) return fail(res, 404, 'Bu işletmeye ait lisans kaydı bulunamadı.');
+
+    const actor = db.prepare('SELECT id, username, email FROM users WHERE id = ?').get(session.userId) as
+      | { id: string; username: string; email: string | null }
+      | undefined;
+    const actorId = actor?.id || session.userId;
+    const actorEmail = actor?.email || actor?.username || session.userId;
+    const until = new Date(Date.now() + durationMinutes * 60 * 1000).toISOString();
+
+    db.transaction(() => {
+      db.prepare(
+        'UPDATE licenses SET temp_full_access_until = NULL, temp_full_access_granted_by = NULL, temp_full_access_reason = NULL WHERE tenant_id = ?',
+      ).run(tenantId);
+      db.prepare(
+        'UPDATE licenses SET temp_full_access_until = ?, temp_full_access_granted_by = ?, temp_full_access_reason = ? WHERE id = ?',
+      ).run(until, actorEmail, note || null, target.id);
+    })();
+
+    writeAdminAuditLog({
+      actorId,
+      actorEmail,
+      targetId: tenantId,
+      action: 'temp_full_access.grant',
+      details: { tenant_id: tenantId, tenant_name: tenant.name, duration_minutes: durationMinutes, hours: Math.round((durationMinutes / 60) * 100) / 100, until, note },
+    });
+    writeAuditLog(tenantId, session.userId, 'temp_full_access.grant', `VIP demo açıldı: ${until} (${durationMinutes} dk)${note ? ` — ${note}` : ''}`, clientIp(req));
+    res.json({ success: true, temp_full_access_until: until, duration_minutes: durationMinutes });
+  });
+
+  app.delete('/api/super/tenants/:id/temp-access', requireSuper, (req, res) => {
+    const { session } = req as Authed;
+    const tenantId = req.params.id;
+    const tenant = db.prepare('SELECT id, name FROM tenants WHERE id = ?').get(tenantId) as { id: string; name: string } | undefined;
+    if (!tenant) return fail(res, 404, 'İşletme bulunamadı.');
+    const previousUntil = tempFullAccessUntil(tenantId);
+
+    db.prepare(
+      'UPDATE licenses SET temp_full_access_until = NULL, temp_full_access_granted_by = NULL, temp_full_access_reason = NULL WHERE tenant_id = ?',
+    ).run(tenantId);
+
+    const actor = db.prepare('SELECT id, username, email FROM users WHERE id = ?').get(session.userId) as
+      | { id: string; username: string; email: string | null }
+      | undefined;
+    const actorId = actor?.id || session.userId;
+    const actorEmail = actor?.email || actor?.username || session.userId;
+    writeAdminAuditLog({
+      actorId,
+      actorEmail,
+      targetId: tenantId,
+      action: 'temp_full_access.close',
+      details: { tenant_id: tenantId, tenant_name: tenant.name, previous_until: previousUntil },
+    });
+    writeAuditLog(tenantId, session.userId, 'temp_full_access.close', `VIP demo erken kapatıldı (önceki bitiş: ${previousUntil || 'yok'})`, clientIp(req));
     res.json({ success: true });
   });
 

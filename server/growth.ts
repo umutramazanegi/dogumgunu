@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import { getDb, nowIso, getSiteSettings } from './db';
 import { decryptJson, decryptSecret } from './security';
-import { fillTemplate, featureEnabled, getActiveLicense, istanbulNow } from './domain';
+import { fillTemplate, featureEnabled, getLicenseAccess, istanbulNow } from './domain';
 import { planDef } from '../src/shared/plans';
 import { sendEmail, sendTelegram, sendWhatsApp, normalizePhone } from './channels';
 
@@ -170,19 +170,14 @@ export function personalise(tenantId: string, body: string, contact: ContactLite
 }
 
 export function canUse(tenantId: string, feature: Parameters<typeof featureEnabled>[1]): boolean {
-  if (!getActiveLicense(tenantId)) return false;
   return featureEnabled(tenantId, feature);
 }
 
 export function planOf(tenantId: string) {
-  const db = getDb();
-  const row = db
-    .prepare(
-      `SELECT plan FROM licenses WHERE tenant_id = ? AND status='active' AND start_date <= ? AND end_date >= ?
-       ORDER BY end_date DESC LIMIT 1`,
-    )
-    .get(tenantId, nowIso(), nowIso()) as { plan: string } | undefined;
-  return planDef(row?.plan || 'trial');
+  const access = getLicenseAccess(tenantId);
+  const base = planDef(access.plan);
+  if (!access.hasFullAccess) return base;
+  return { ...base, maxContacts: null, maxTemplates: null, features: access.features };
 }
 
 /** Estimated revenue attributed to marketing actions. */

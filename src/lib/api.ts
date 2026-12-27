@@ -7,6 +7,8 @@ export interface Me {
   plan: string;
   features: PlanFeatures;
   limits: { base: number | null; extra: number; total: number | null };
+  hasFullAccess?: boolean;
+  temp_full_access_until?: string | null;
 }
 
 export interface Contact {
@@ -112,6 +114,9 @@ export interface SuperTenant {
   plan: string | null;
   end_date: string | null;
   created_at: string;
+  temp_full_access_until?: string | null;
+  temp_full_access_granted_by?: string | null;
+  temp_full_access_reason?: string | null;
 }
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
