@@ -338,6 +338,193 @@ export function registerRoutes(app: Express): void {
 
   app.get('/api/health', (_req, res) => res.json({ ok: true, time: nowIso() }));
 
+  // ---------- HUB (server-to-server, secret protected) ----------
+
+  app.get('/api/hub/stats', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const expected = String(process.env.HUB_STATS_SECRET || '');
+    const provided = String(req.header('x-hub-secret') || '');
+    if (!expected) return res.status(401).json({ error: 'Unauthorized' });
+    const a = crypto.createHash('sha256').update(provided).digest();
+    const b = crypto.createHash('sha256').update(expected).digest();
+    if (!provided || !crypto.timingSafeEqual(a, b)) {
+      return res.status(401).json({ error: 'Unauthorized' });
+    }
+
+    const empty = {
+      project: 'dogumgunu',
+      status: 'degraded',
+      totalUsers: 0,
+      activeLicenses: 0,
+      trialUsers: 0,
+      newUsers7d: 0,
+      pendingRequests: 0,
+      unreadMessages: 0,
+      recentUsers: [] as { name: string; email: string; status: string; date: string }[],
+      recentRequests: [] as { id: string | number; name: string; email: string; type: string; date: string; detail: string }[],
+      recentMessages: [] as { id: string | number; name: string; email: string; subject: string; message: string; read: boolean; date: string }[],
+      dailyTrend: [] as { date: string; count: number }[],
+    };
+
+    try {
+      const tableExists = (name: string): boolean =>
+        Boolean(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(name));
+      const tableColumns = (name: string): string[] =>
+        (db.prepare(`PRAGMA table_info(${name})`).all() as { name: string }[]).map((c) => c.name);
+
+      const now = nowIso();
+      const customers = db
+        .prepare(
+          `SELECT id, name, owner_email, created_at FROM tenants
+           WHERE id != 'platform'
+             AND id NOT IN (SELECT COALESCE(tenant_id, '') FROM users WHERE role = 'super_admin')
+           ORDER BY created_at DESC`,
+        )
+        .all() as { id: string; name: string; owner_email: string | null; created_at: string }[];
+
+      const ownerOf = (tenantId: string): { email: string; username: string } | undefined =>
+        db
+          .prepare('SELECT email, username FROM users WHERE tenant_id = ? ORDER BY created_at LIMIT 1')
+          .get(tenantId) as { email: string | null; username: string } | undefined;
+
+      const totalUsers = customers.length;
+
+      const activeLicenseTenants = db
+        .prepare(
+          `SELECT DISTINCT tenant_id FROM licenses
+           WHERE tenant_id != 'platform'
+             AND (
+               (status = 'active' AND start_date <= ? AND end_date >= ?)
+               OR (temp_full_access_until IS NOT NULL AND temp_full_access_until != '' AND temp_full_access_until > ?)
+             )`,
+        )
+        .all(now, now, now) as { tenant_id: string }[];
+      const activeLicenses = activeLicenseTenants.length;
+
+      let trialUsers = 0;
+      for (const t of customers) {
+        if (getLicenseAccess(t.id).plan === 'trial') trialUsers++;
+      }
+
+      const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+      const newUsers7d = customers.filter((t) => t.created_at >= sevenDaysAgo).length;
+
+      const pendingRequests = tableExists('upgrade_requests')
+        ? (db.prepare("SELECT COUNT(*) AS c FROM upgrade_requests WHERE status = 'pending'").get() as { c: number }).c
+        : 0;
+
+      const recentUsers = customers.slice(0, 5).map((t) => {
+        const owner = ownerOf(t.id);
+        return {
+          name: cleanString(t.name, 160),
+          email: cleanString(t.owner_email || owner?.email || owner?.username || '', 200),
+          status: licenseStatus(t.id).state,
+          date: t.created_at,
+        };
+      });
+
+      let recentRequests: typeof empty.recentRequests = [];
+      if (tableExists('upgrade_requests')) {
+        const rows = db
+          .prepare(
+            `SELECT r.id, r.requested_plan, r.request_type, r.note, r.created_at,
+                    t.name AS tenant_name, t.owner_email,
+                    (SELECT u.email FROM users u WHERE u.tenant_id = t.id ORDER BY u.created_at LIMIT 1) AS owner_user_email
+             FROM upgrade_requests r LEFT JOIN tenants t ON t.id = r.tenant_id
+             ORDER BY r.created_at DESC LIMIT 5`,
+          )
+          .all() as {
+          id: string;
+          requested_plan: string;
+          request_type: string;
+          note: string | null;
+          created_at: string;
+          tenant_name: string | null;
+          owner_email: string | null;
+          owner_user_email: string | null;
+        }[];
+        recentRequests = rows.map((r) => ({
+          id: r.id,
+          name: cleanString(r.tenant_name || '', 160),
+          email: cleanString(r.owner_email || r.owner_user_email || '', 200),
+          type: cleanString(r.request_type || 'upgrade', 40),
+          date: r.created_at,
+          detail: cleanString(r.note ? `${r.requested_plan} · ${r.note}` : r.requested_plan, 500),
+        }));
+      }
+
+      let unreadMessages = 0;
+      let recentMessages: typeof empty.recentMessages = [];
+      const msgTable = tableExists('contact_messages')
+        ? 'contact_messages'
+        : tableExists('public_messages')
+          ? 'public_messages'
+          : null;
+      if (msgTable) {
+        const cols = tableColumns(msgTable);
+        const readCol = cols.find((c) => ['read', 'is_read', 'read_at'].includes(c));
+        const subjectCol = cols.includes('subject') ? 'subject' : null;
+        const readExpr = !readCol
+          ? '0'
+          : readCol === 'read_at'
+            ? "(CASE WHEN read_at IS NOT NULL AND read_at != '' THEN 1 ELSE 0 END)"
+            : `(CASE WHEN ${readCol} IS NOT NULL AND ${readCol} != 0 THEN 1 ELSE 0 END)`;
+        unreadMessages = (db.prepare(`SELECT COUNT(*) AS c FROM ${msgTable} WHERE ${readExpr} = 0`).get() as { c: number }).c;
+        const rows = db
+          .prepare(
+            `SELECT id, name, email, ${subjectCol ? 'subject' : "'' AS subject"}, message, ${readExpr} AS is_read, created_at
+             FROM ${msgTable} ORDER BY created_at DESC LIMIT 5`,
+          )
+          .all() as {
+          id: string;
+          name: string | null;
+          email: string | null;
+          subject: string | null;
+          message: string | null;
+          is_read: number;
+          created_at: string;
+        }[];
+        recentMessages = rows.map((m) => ({
+          id: m.id,
+          name: cleanString(m.name || '', 160),
+          email: cleanString(m.email || '', 200),
+          subject: cleanString(m.subject || '', 200),
+          message: cleanString(m.message || '', 180),
+          read: Boolean(m.is_read),
+          date: m.created_at,
+        }));
+      }
+
+      const dailyTrend: { date: string; count: number }[] = [];
+      const dayMap = new Map<string, number>();
+      for (const t of customers) {
+        const d = String(t.created_at || '').slice(0, 10);
+        if (d) dayMap.set(d, (dayMap.get(d) || 0) + 1);
+      }
+      for (let i = 6; i >= 0; i--) {
+        const d = new Date(Date.now() - i * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+        dailyTrend.push({ date: d, count: dayMap.get(d) || 0 });
+      }
+
+      res.json({
+        project: 'dogumgunu',
+        status: 'online',
+        totalUsers,
+        activeLicenses,
+        trialUsers,
+        newUsers7d,
+        pendingRequests,
+        unreadMessages,
+        recentUsers,
+        recentRequests,
+        recentMessages,
+        dailyTrend,
+      });
+    } catch {
+      return res.status(200).json(empty);
+    }
+  });
+
   app.get('/api/unsubscribe', (req, res) => {
     const token = String(req.query.token || '');
     let ok = false;
