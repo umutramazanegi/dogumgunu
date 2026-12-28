@@ -333,6 +333,53 @@ async function sendSiteContactEmail(p: { name: string; email: string; message: s
   });
 }
 
+function parseExcludeMatcher(rawValue: unknown): ((email: string) => boolean) | null {
+  if (rawValue === undefined || rawValue === null) return null;
+  let raw = '';
+  if (typeof rawValue === 'string') raw = rawValue;
+  else if (Array.isArray(rawValue) && rawValue.every((v) => typeof v === 'string')) raw = rawValue.join(',');
+  else throw new Error('Invalid exclude_emails');
+  const items = raw
+    .slice(0, 8000)
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean)
+    .slice(0, 500);
+  if (items.length === 0) return null;
+
+  const exact = new Set<string>();
+  const domains = new Set<string>();
+  for (const item of items) {
+    if (item.startsWith('*@')) {
+      const d = item.slice(2).replace(/^\.+/, '');
+      if (!d) throw new Error('Invalid exclude_emails rule');
+      domains.add(d);
+    } else if (item.startsWith('@')) {
+      const d = item.slice(1).replace(/^\.+/, '');
+      if (!d) throw new Error('Invalid exclude_emails rule');
+      domains.add(d);
+    } else if (item.includes('@')) {
+      exact.add(item);
+    } else {
+      domains.add(item);
+    }
+  }
+  if (exact.size === 0 && domains.size === 0) return null;
+
+  return (email: string): boolean => {
+    const e = email.trim().toLowerCase();
+    if (!e) return false;
+    if (exact.has(e)) return true;
+    const at = e.lastIndexOf('@');
+    if (at < 0) return false;
+    const domain = e.slice(at + 1);
+    for (const d of domains) {
+      if (domain === d || domain.endsWith('.' + d)) return true;
+    }
+    return false;
+  };
+}
+
 export function registerRoutes(app: Express): void {
   const db = getDb();
 
@@ -364,9 +411,12 @@ export function registerRoutes(app: Express): void {
       recentRequests: [] as { id: string | number; name: string; email: string; type: string; date: string; detail: string }[],
       recentMessages: [] as { id: string | number; name: string; email: string; subject: string; message: string; read: boolean; date: string }[],
       dailyTrend: [] as { date: string; count: number }[],
+      excludedUsers: 0,
     };
 
     try {
+      const isExcludedEmail = parseExcludeMatcher(req.query.exclude_emails);
+
       const tableExists = (name: string): boolean =>
         Boolean(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(name));
       const tableColumns = (name: string): string[] =>
@@ -387,7 +437,24 @@ export function registerRoutes(app: Express): void {
           .prepare('SELECT email, username FROM users WHERE tenant_id = ? ORDER BY created_at LIMIT 1')
           .get(tenantId) as { email: string | null; username: string } | undefined;
 
-      const totalUsers = customers.length;
+      const ownerCache = new Map<string, { email: string; username: string } | undefined>();
+      const getOwner = (tenantId: string): { email: string; username: string } | undefined => {
+        if (!ownerCache.has(tenantId)) ownerCache.set(tenantId, ownerOf(tenantId));
+        return ownerCache.get(tenantId);
+      };
+
+      const excludedTenantIds = new Set<string>();
+      if (isExcludedEmail) {
+        for (const t of customers) {
+          const owner = getOwner(t.id);
+          const candidates = [t.owner_email, owner?.email, owner?.username && owner.username.includes('@') ? owner.username : null];
+          if (candidates.some((e) => Boolean(e) && isExcludedEmail(String(e)))) excludedTenantIds.add(t.id);
+        }
+      }
+      const excludedUsers = excludedTenantIds.size;
+      const visibleCustomers = excludedUsers > 0 ? customers.filter((t) => !excludedTenantIds.has(t.id)) : customers;
+
+      const totalUsers = visibleCustomers.length;
 
       const activeLicenseTenants = db
         .prepare(
@@ -399,22 +466,24 @@ export function registerRoutes(app: Express): void {
              )`,
         )
         .all(now, now, now) as { tenant_id: string }[];
-      const activeLicenses = activeLicenseTenants.length;
+      const activeLicenses = excludedUsers > 0
+        ? activeLicenseTenants.filter((l) => !excludedTenantIds.has(l.tenant_id)).length
+        : activeLicenseTenants.length;
 
       let trialUsers = 0;
-      for (const t of customers) {
+      for (const t of visibleCustomers) {
         if (getLicenseAccess(t.id).plan === 'trial') trialUsers++;
       }
 
       const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
-      const newUsers7d = customers.filter((t) => t.created_at >= sevenDaysAgo).length;
+      const newUsers7d = visibleCustomers.filter((t) => t.created_at >= sevenDaysAgo).length;
 
       const pendingRequests = tableExists('upgrade_requests')
         ? (db.prepare("SELECT COUNT(*) AS c FROM upgrade_requests WHERE status = 'pending'").get() as { c: number }).c
         : 0;
 
-      const recentUsers = customers.slice(0, 5).map((t) => {
-        const owner = ownerOf(t.id);
+      const recentUsers = visibleCustomers.slice(0, 5).map((t) => {
+        const owner = getOwner(t.id);
         return {
           name: cleanString(t.name, 160),
           email: cleanString(t.owner_email || owner?.email || owner?.username || '', 200),
@@ -425,15 +494,16 @@ export function registerRoutes(app: Express): void {
 
       let recentRequests: typeof empty.recentRequests = [];
       if (tableExists('upgrade_requests')) {
+        const requestLimit = isExcludedEmail ? 200 : 5;
         const rows = db
           .prepare(
             `SELECT r.id, r.requested_plan, r.request_type, r.note, r.created_at,
                     t.name AS tenant_name, t.owner_email,
                     (SELECT u.email FROM users u WHERE u.tenant_id = t.id ORDER BY u.created_at LIMIT 1) AS owner_user_email
              FROM upgrade_requests r LEFT JOIN tenants t ON t.id = r.tenant_id
-             ORDER BY r.created_at DESC LIMIT 5`,
+             ORDER BY r.created_at DESC LIMIT ?`,
           )
-          .all() as {
+          .all(requestLimit) as {
           id: string;
           requested_plan: string;
           request_type: string;
@@ -443,14 +513,17 @@ export function registerRoutes(app: Express): void {
           owner_email: string | null;
           owner_user_email: string | null;
         }[];
-        recentRequests = rows.map((r) => ({
-          id: r.id,
-          name: cleanString(r.tenant_name || '', 160),
-          email: cleanString(r.owner_email || r.owner_user_email || '', 200),
-          type: cleanString(r.request_type || 'upgrade', 40),
-          date: r.created_at,
-          detail: cleanString(r.note ? `${r.requested_plan} · ${r.note}` : r.requested_plan, 500),
-        }));
+        recentRequests = rows
+          .map((r) => ({
+            id: r.id,
+            name: cleanString(r.tenant_name || '', 160),
+            email: cleanString(r.owner_email || r.owner_user_email || '', 200),
+            type: cleanString(r.request_type || 'upgrade', 40),
+            date: r.created_at,
+            detail: cleanString(r.note ? `${r.requested_plan} · ${r.note}` : r.requested_plan, 500),
+          }))
+          .filter((r) => !isExcludedEmail || !isExcludedEmail(r.email))
+          .slice(0, 5);
       }
 
       let unreadMessages = 0;
@@ -470,12 +543,13 @@ export function registerRoutes(app: Express): void {
             ? "(CASE WHEN read_at IS NOT NULL AND read_at != '' THEN 1 ELSE 0 END)"
             : `(CASE WHEN ${readCol} IS NOT NULL AND ${readCol} != 0 THEN 1 ELSE 0 END)`;
         unreadMessages = (db.prepare(`SELECT COUNT(*) AS c FROM ${msgTable} WHERE ${readExpr} = 0`).get() as { c: number }).c;
+        const messageLimit = isExcludedEmail ? 200 : 5;
         const rows = db
           .prepare(
             `SELECT id, name, email, ${subjectCol ? 'subject' : "'' AS subject"}, message, ${readExpr} AS is_read, created_at
-             FROM ${msgTable} ORDER BY created_at DESC LIMIT 5`,
+             FROM ${msgTable} ORDER BY created_at DESC LIMIT ?`,
           )
-          .all() as {
+          .all(messageLimit) as {
           id: string;
           name: string | null;
           email: string | null;
@@ -484,20 +558,23 @@ export function registerRoutes(app: Express): void {
           is_read: number;
           created_at: string;
         }[];
-        recentMessages = rows.map((m) => ({
-          id: m.id,
-          name: cleanString(m.name || '', 160),
-          email: cleanString(m.email || '', 200),
-          subject: cleanString(m.subject || '', 200),
-          message: cleanString(m.message || '', 180),
-          read: Boolean(m.is_read),
-          date: m.created_at,
-        }));
+        recentMessages = rows
+          .map((m) => ({
+            id: m.id,
+            name: cleanString(m.name || '', 160),
+            email: cleanString(m.email || '', 200),
+            subject: cleanString(m.subject || '', 200),
+            message: cleanString(m.message || '', 180),
+            read: Boolean(m.is_read),
+            date: m.created_at,
+          }))
+          .filter((m) => !isExcludedEmail || !isExcludedEmail(m.email))
+          .slice(0, 5);
       }
 
       const dailyTrend: { date: string; count: number }[] = [];
       const dayMap = new Map<string, number>();
-      for (const t of customers) {
+      for (const t of visibleCustomers) {
         const d = String(t.created_at || '').slice(0, 10);
         if (d) dayMap.set(d, (dayMap.get(d) || 0) + 1);
       }
@@ -519,6 +596,7 @@ export function registerRoutes(app: Express): void {
         recentRequests,
         recentMessages,
         dailyTrend,
+        excludedUsers,
       });
     } catch {
       return res.status(200).json(empty);
