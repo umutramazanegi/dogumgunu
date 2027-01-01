@@ -385,6 +385,35 @@ export function registerRoutes(app: Express): void {
 
   app.get('/api/health', (_req, res) => res.json({ ok: true, time: nowIso() }));
 
+  // ---------- HUB maintenance (server-to-server, secret protected) ----------
+  app.get('/api/hub/maintenance', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const expected = String(process.env.HUB_STATS_SECRET || '');
+    const provided = String(req.header('x-hub-secret') || '');
+    if (!expected || !provided) return res.status(401).json({ error: 'Unauthorized' });
+    const a = crypto.createHash('sha256').update(provided).digest();
+    const b = crypto.createHash('sha256').update(expected).digest();
+    if (!crypto.timingSafeEqual(a, b)) return res.status(401).json({ error: 'Unauthorized' });
+    const s = getSiteSettings();
+    res.json({ mode: s.maintenance_mode === '1', message: s.maintenance_message || '' });
+  });
+  app.post('/api/hub/maintenance', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const expected = String(process.env.HUB_STATS_SECRET || '');
+    const provided = String(req.header('x-hub-secret') || '');
+    if (!expected || !provided) return res.status(401).json({ error: 'Unauthorized' });
+    const a = crypto.createHash('sha256').update(provided).digest();
+    const b = crypto.createHash('sha256').update(expected).digest();
+    if (!crypto.timingSafeEqual(a, b)) return res.status(401).json({ error: 'Unauthorized' });
+    const body = req.body || {};
+    const mode = body.mode === true || body.mode === '1' || body.mode === 1;
+    const current = getSiteSettings();
+    const message = String(body.message ?? current.maintenance_message ?? '').slice(0, 500) || current.maintenance_message || '';
+    setSiteSetting('maintenance_mode', mode ? '1' : '0');
+    if (message) setSiteSetting('maintenance_message', message);
+    res.json({ ok: true, mode, message });
+  });
+
   // ---------- HUB (server-to-server, secret protected) ----------
 
   app.get('/api/hub/stats', (req, res) => {
